@@ -129,14 +129,20 @@ await shot("sim-sqgathering-stacked");
 await js("document.getElementById('play').click()");
 check("simulator: the stacked start gathers too", await until("window.lcm.state === 'ended' && window.lcm.stats.terminated === window.lcm.stats.robots", 90000));
 
-// The paper's model is fixed while SqGathering is chosen: limited visibility and the async
-// scheduler cannot be picked (the settings are greyed out and a change is ignored).
-await js(`window.lcm.settings.set("unlimited_visibility", false); window.lcm.settings.set("scheduler", "async")`);
-check("simulator: the paper's model is fixed (unlimited visibility, sequential scheduler, greyed out)",
-  await js(`window.lcm.settings.values.unlimited_visibility === true && window.lcm.settings.values.scheduler === "sequential"
-    && document.querySelector('[data-key="scheduler"] select').disabled && document.querySelector('[data-key="unlimited_visibility"] input').disabled`),
-  await js(`JSON.stringify({ vis: window.lcm.settings.values.unlimited_visibility, scheduler: window.lcm.settings.values.scheduler })`));
-await js(`window.lcm.settings.set("unlimited_visibility", true); window.lcm.settings.set("multiplicities", 0)`);
+// Outside Theorem 5's model the run goes on with a note saying so; refusals come back as a message.
+await js(`window.lcm.settings.set("unlimited_visibility", false)`);
+await js("document.getElementById('reset').click()");
+await sleep(400);
+check("simulator: limited visibility runs, with a note that it is untested ground",
+  await js("!document.getElementById('model_notes').hidden && /Untested ground/.test(document.getElementById('model_notes').textContent) && /nobody knows whether it always gathers/.test(document.getElementById('model_notes').textContent)"),
+  await js("document.getElementById('model_notes').textContent"));
+await js(`window.lcm.settings.set("unlimited_visibility", true); window.lcm.settings.set("num_of_faults", 1)`);
+await sleep(300);
+// SqGathering assumes robots that never fail: the setting is locked at 0, with the reason beside it.
+check("simulator: faulty robots are locked at 0 with the reason",
+  await js("window.lcm.settings.values.num_of_faults === 0 && /never fail/.test(document.querySelector('.field[data-key=num_of_faults] .lock-note')?.textContent ?? '')"),
+  await js("document.querySelector('.field[data-key=num_of_faults]')?.textContent"));
+await js(`window.lcm.settings.set("multiplicities", 0)`);
 
 // A new algorithm picked while a run is playing starts at once.
 await js("document.getElementById('reset').click()");
