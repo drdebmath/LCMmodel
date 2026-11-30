@@ -162,8 +162,6 @@ check("simulator: picking SqPF fixes the sequential scheduler and non-rigid move
   await js("JSON.stringify(window.lcm.settings.values)"));
 check("simulator: SqPF shows the pattern list", !(await js("document.getElementById('target-pattern').hidden")));
 await js(`(() => { const t = document.getElementById("target-pattern"); t.value = "pentagon"; t.dispatchEvent(new Event("change")); })()`);
-check("simulator: the robot.py Pattern Formation is not offered next to SqPF",
-  !(await js(`[...document.getElementById("algorithm").options].some((o) => o.value === "PatternFormation")`)));
 await js(`window.lcm.settings.set("num_of_robots", 7)`);
 await js("document.getElementById('reset').click()");
 await sleep(400);

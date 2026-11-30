@@ -74,8 +74,6 @@ It only runs under the sequential scheduler (choosing it on the page switches th
 
 The robots are the paper's (Section 2.1): each has a **private coordinate system** (its own direction of the x-axis, unit of length and handedness, itself at the origin), sees only the set of occupied points (no identities, no multiplicity detection), remembers nothing between cycles and never terminates. The registry refuses everything outside that model: the async scheduler (UPF is unsolvable without a sequential scheduler, Theorem 1), rigid movement or no δ, limited visibility, faults, and fewer robots than pattern points. On the page, choosing it fixes the scheduler to Sequential and the movement to non-rigid, and greys those settings out; pick the pattern in the list next to the algorithm, and the Robots count follows it and is locked. The robots' own axes come from the algorithm, so *Robots' axes* stays Global. The run stops once a whole epoch passes without a move, and the page says **Formed** when the occupied points are the pattern. Chart 7 of the flowchart page follows the paper's Figure 1. [`docs/sqpf.md`](docs/sqpf.md) maps every line of the paper's pseudocode to the code and lists where the paper leaves a choice open.
 
-*Pattern Formation (robot.py)* (key `PatternFormation`) is the port of the original simulator: it gives every robot the world's axes and breaks ties by robot ID, so it is not the paper's model. The page no longer offers it; it stays for the CLI and the recorded-run parity tests.
-
 ## Watching small moves
 
 robots that gather end up very close together, so the page has tools to follow them (press `?` on the page for all the keys).

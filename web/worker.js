@@ -69,7 +69,7 @@ let lastPace = 0;               // wall time of the previous paced slice
 let batch = 64;      // events per advance() call, tuned so one call takes ~1 ms
 let busyMs = 0;      // compute time since the last frame was sent
 let sinceMs = 0;     // wall time the last frame was sent
-let patternConfig = null, patternCache = null, patternClosed = true; // Pattern Formation drawing
+let patternClosed = true; // whether the formed pattern's outline is closed
 let sqpfRun = false; // Sequential Pattern Formation: the shape is drawn once the robots have formed it
 let spare = null;    // buffers the page returned, refilled for the next frame
 let run = 0;         // id of the current simulation, from the page
@@ -219,17 +219,7 @@ function postFrame(extra = {}) {
   spare = null;
   sim.fill_frame(b.xy, b.flags, b.light, b.fault, b.task, b.target, b.circle);
   const now = performance.now();
-  // Pattern Formation: the template for the robots still running, so the page can draw the pattern.
   let pattern = null;
-  if (patternConfig) {
-    let live = 0;
-    for (let i = 0; i < n; i++) if ((b.flags[i] & 3) !== 3) live++;
-    if (!patternCache || patternCache.live !== live) {
-      const t = wasm.pattern_template(patternConfig, live);
-      patternCache = { live, m: t[0], unit: Array.from(t.subarray(1)), closed: patternClosed };
-    }
-    pattern = patternCache;
-  }
   // SqPF: once the occupied points are the pattern, its points where the robots stand (in the order the
   // pattern was given, so joining them draws the shape), as offsets from the frame's origin like `xy`.
   if (sqpfRun) {
@@ -304,10 +294,8 @@ self.onmessage = async ({ data }) => {
       case "start":
         sim?.free();
         sim = new wasm.WasmSimulation(JSON.stringify(data.config));
-        patternConfig = data.config.algorithm === "PatternFormation" ? JSON.stringify(data.config) : null;
         patternClosed = data.config.target_pattern !== "line";
         sqpfRun = data.config.algorithm === "SqPatternFormation";
-        patternCache = null;
         run = data.run ?? run + 1;
         playing = false;
         stop = "running";

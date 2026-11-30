@@ -466,54 +466,9 @@ export class Renderer {
     return Math.min(9, base * Math.sqrt(this.zoom));
   }
 
-  /**
-   * Pattern Formation's template placed in the frame's coordinates (centroid and RMS radius of the robots
-   * that have not crashed, the frame the algorithm uses), and for each robot the slot it sits on: within
-   * 3% of the radius, the algorithm's own termination tolerance; -1 while it is on none.
-   */
+  /** The pattern overlay: drawn only once Sequential Pattern Formation has formed the pattern. */
   patternOverlay(frame) {
-    if (frame.pattern.world) return this.formedOverlay(frame);
-    const { xy, flags } = frame, { unit, m } = frame.pattern, n = flags.length;
-    let cx = 0, cy = 0, live = 0;
-    for (let i = 0; i < n; i++) if ((flags[i] & 3) !== STATE_CRASH) { cx += xy[2 * i]; cy += xy[2 * i + 1]; live++; }
-    if (!live || unit.length / 2 !== live) return null;
-    cx /= live; cy /= live;
-    let ss = 0;
-    for (let i = 0; i < n; i++) if ((flags[i] & 3) !== STATE_CRASH) { const dx = xy[2 * i] - cx, dy = xy[2 * i + 1] - cy; ss += dx * dx + dy * dy; }
-    const rad = Math.sqrt(ss / live);
-    if (!(rad > 0)) return null;
-    const pts = new Float64Array(unit.length);
-    for (let k = 0; k < unit.length; k += 2) { pts[k] = cx + rad * unit[k]; pts[k + 1] = cy + rad * unit[k + 1]; }
-    // Which slot each robot sits on. Slots go into a grid of cells one tolerance wide, so each robot
-    // only checks the 3 × 3 cells around it: linear in the robots, at any swarm size.
-    const slots = unit.length / 2, tol = 0.03 * rad;
-    const slot = new Int32Array(n).fill(-1), taken = new Uint8Array(slots);
-    const cellOf = (x, y) => `${Math.floor((x - cx) / tol)},${Math.floor((y - cy) / tol)}`;
-    const grid = new Map();
-    for (let k = 0; k < slots; k++) {
-      const key = cellOf(pts[2 * k], pts[2 * k + 1]);
-      const list = grid.get(key);
-      if (list) list.push(k); else grid.set(key, [k]);
-    }
-    let reached = 0, omitted = 0;
-    for (let i = 0; i < n; i++) {
-      if ((flags[i] & 3) === STATE_CRASH) continue;
-      const x = xy[2 * i], y = xy[2 * i + 1];
-      const gx = Math.floor((x - cx) / tol), gy = Math.floor((y - cy) / tol);
-      let best = -1, bd = tol;
-      for (let ax = gx - 1; ax <= gx + 1; ax++) {
-        for (let ay = gy - 1; ay <= gy + 1; ay++) {
-          for (const k of grid.get(`${ax},${ay}`) ?? []) {
-            const d = Math.hypot(x - pts[2 * k], y - pts[2 * k + 1]);
-            if (d <= bd && !taken[k]) { bd = d; best = k; }
-          }
-        }
-      }
-      if (best < 0) continue;
-      taken[best] = 1; slot[i] = best;
-      if (best < m) reached++; else omitted++;
-    }
-    return { pts, m, slot, reached, omitted };
+    return frame.pattern.world ? this.formedOverlay(frame) : null;
   }
 
   /**

@@ -8,11 +8,6 @@ Source: P. Flocchini, A. Navarra, D. Pattanayak, F. Piselli, N. Santoro, *Univer
 by Oblivious Robots Under Sequential Schedulers*, arXiv:2412.10733v3 (20 Jul 2026). Page numbers
 below are that PDF's.
 
-The older `PatternFormation` entry (shown as *Pattern Formation (robot.py)*) is the port of the
-original Python simulator. It gives every robot the world's axes and uses robot IDs to break ties,
-so it is **not** the paper's model. It stays only because the recorded Python runs in `fixtures/`
-replay it; the page does not offer it.
-
 ## 1. The robots (Section 2.1, p. 4)
 
 | The paper | Here |

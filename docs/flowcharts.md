@@ -18,7 +18,6 @@ explains itself, steps marked `</>` open their code, and a guided tour walks thr
 6. [SqGathering (Algorithm 8)](#6-sqgathering-algorithm-8) — Gathering with weak multiplicity detection, one robot per turn
 7. [Sequential Pattern Formation (Algorithms 1 and 7)](#7-sequential-pattern-formation-algorithms-1-and-7) — Any pattern from any start, one robot per turn, robots with private frames
 8. [Go-To-Center](#8-go-to-center) — Head for the centre without losing sight of anyone
-9. [Pattern Formation](#9-pattern-formation) — Robots agree on a shape and each walks to its point
 
 ---
 
@@ -830,7 +829,7 @@ function slice(gen) {
 }
 ```
 
-`advance` — [`crates/lcm-wasm/src/lib.rs:180`](../crates/lcm-wasm/src/lib.rs#L180)
+`advance` — [`crates/lcm-wasm/src/lib.rs:157`](../crates/lcm-wasm/src/lib.rs#L157)
 
 ```rust
 /// Handles up to `max_events` events, stopping early before the first
@@ -855,17 +854,7 @@ function postFrame(extra = {}) {
   spare = null;
   sim.fill_frame(b.xy, b.flags, b.light, b.fault, b.task, b.target, b.circle);
   const now = performance.now();
-  // Pattern Formation: the template for the robots still running, so the page can draw the pattern.
   let pattern = null;
-  if (patternConfig) {
-    let live = 0;
-    for (let i = 0; i < n; i++) if ((b.flags[i] & 3) !== 3) live++;
-    if (!patternCache || patternCache.live !== live) {
-      const t = wasm.pattern_template(patternConfig, live);
-      patternCache = { live, m: t[0], unit: Array.from(t.subarray(1)), closed: patternClosed };
-    }
-    pattern = patternCache;
-  }
   // SqPF: once the occupied points are the pattern, its points where the robots stand (in the order the
   // pattern was given, so joining them draws the shape), as offsets from the frame's origin like `xy`.
   if (sqpfRun) {
@@ -910,7 +899,7 @@ function postFrame(extra = {}) {
 }
 ```
 
-`fill_frame` — [`crates/lcm-wasm/src/lib.rs:503`](../crates/lcm-wasm/src/lib.rs#L503)
+`fill_frame` — [`crates/lcm-wasm/src/lib.rs:480`](../crates/lcm-wasm/src/lib.rs#L480)
 
 ```rust
 /// Captures the current state straight into caller-owned arrays, so the
@@ -939,7 +928,7 @@ pub fn fill_frame(
 }
 ```
 
-`draw` — [`web/renderer.js:582`](../web/renderer.js#L582)
+`draw` — [`web/renderer.js:537`](../web/renderer.js#L537)
 
 ```js
 draw(ctx = this.ctx, dpr = this.dpr) {
@@ -1824,7 +1813,7 @@ flowchart TD
 | Γ has one too? | The pattern points must not create a smaller angle than θ₁. |
 | Occupy | The walker (the highest priority free robot with a free path) goes, via O, to the highest priority empty pattern point. |
 
-`compute` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1318`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1318)
+`compute` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1365`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1365)
 
 ```rust
 /// Look in the robot's own frame, Compute with [`destination`], and hand
@@ -1851,7 +1840,7 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
 }
 ```
 
-`snapshot` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:381`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L381)
+`snapshot` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:392`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L392)
 
 ```rust
 /// The Look phase (Section 2.1): the set Q of distinct points occupied by
@@ -1889,7 +1878,7 @@ pub fn snapshot(world: &[Point], frame: &LocalFrame, min_move: f64) -> Vec<Point
 }
 ```
 
-`destination` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1179`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1179)
+`destination` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1226`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1226)
 
 ```rust
 /// The robot's Compute phase: SqPF (|P̂| ≥ 5) or SqPF′ (|P̂| < 5) on the
@@ -1919,7 +1908,7 @@ pub fn destination(pat: &Pattern, q_pts: &[Point], min_move: f64) -> (Point, Ste
 }
 ```
 
-`separate` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:785`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L785)
+`separate` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:810`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L810)
 
 ```rust
 /// Procedure 2, Separate: a point at one unit along the robot's own x-axis,
@@ -1934,17 +1923,18 @@ fn separate(pts: &[Point], q: Point, min_move: f64) -> Point {
         .into_iter()
         .chain(pts.iter().copied().filter(|&p| sc.at(p, q1)))
         .collect();
-    match on
-        .iter()
-        .min_by(|a, b| dist(**a, q).partial_cmp(&dist(**b, q)).unwrap_or(Ordering::Equal))
-    {
-        None => q1,                                                    // l. 2-3
+    match on.iter().min_by(|a, b| {
+        dist(**a, q)
+            .partial_cmp(&dist(**b, q))
+            .unwrap_or(Ordering::Equal)
+    }) {
+        None => q1,                                                      // l. 2-3
         Some(&q2) => Point::new(0.5 * (q.x + q2.x), 0.5 * (q.y + q2.y)), // l. 5-6
     }
 }
 ```
 
-`sqpf_prime` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1052`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1052)
+`sqpf_prime` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1087`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1087)
 
 ```rust
 /// Algorithm 7, SqPF′ (1 < |P̂| < 5), after the |Q| < k test.
@@ -2007,7 +1997,11 @@ fn sqpf_prime(pat: &Pattern, sc: &Scene) -> (Point, Step) {
     }
     if sc.pts.len() > k {
         // l. 13-17
-        let target = if dist(q, q2) < dist(q, q1) - sc.tol { q2 } else { q1 };
+        let target = if dist(q, q2) < dist(q, q1) - sc.tol {
+            q2
+        } else {
+            q1
+        };
         if sc.robots_on(q, target).is_empty() {
             return (target, Step::PrimeEqualize);
         }
@@ -2061,10 +2055,18 @@ fn sqpf_prime(pat: &Pattern, sc: &Scene) -> (Point, Step) {
             .filter(|&p| {
                 free.iter()
                     .copied()
-                    .min_by(|x, y| dist(*x, p).partial_cmp(&dist(*y, p)).unwrap_or(Ordering::Equal))
+                    .min_by(|x, y| {
+                        dist(*x, p)
+                            .partial_cmp(&dist(*y, p))
+                            .unwrap_or(Ordering::Equal)
+                    })
                     .is_some_and(|c| sc.at(c, q))
             })
-            .min_by(|x, y| dist(*x, q).partial_cmp(&dist(*y, q)).unwrap_or(Ordering::Equal));
+            .min_by(|x, y| {
+                dist(*x, q)
+                    .partial_cmp(&dist(*y, q))
+                    .unwrap_or(Ordering::Equal)
+            });
         if let Some(pi) = mine {
             if sc.robots_on(q, pi).is_empty() {
                 return (pi, Step::PrimeOccupy); // l. 25-26
@@ -2075,7 +2077,7 @@ fn sqpf_prime(pat: &Pattern, sc: &Scene) -> (Point, Step) {
 }
 ```
 
-`last` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:806`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L806)
+`last` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:832`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L832)
 
 ```rust
 /// Procedure 3, Last.
@@ -2142,13 +2144,13 @@ fn last(pat: &Pattern, sc: &Scene) -> Option<(Point, Step)> {
 }
 ```
 
-`overlap` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:869`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L869)
+`overlap` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:895`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L895)
 
 ```rust
 /// Procedure 4, Overlap.
 fn overlap(pat: &Pattern, sc: &Scene) -> Option<Gamma> {
     let lam = sc.leader_seq(&sc.rays(&sc.robot_items()))?; // l. 2
-    // l. 1, 3-4: p̂ᵢ on q_j, the order of μ̂ following λ(Q)'s clockwise direction.
+                                                           // l. 1, 3-4: p̂ᵢ on q_j, the order of μ̂ following λ(Q)'s clockwise direction.
     let (anchor, d) = pat.anchors[0];
     let mirror = (d > 0.0) != (lam.dir > 0.0);
     Some(Gamma {
@@ -2158,7 +2160,7 @@ fn overlap(pat: &Pattern, sc: &Scene) -> Option<Gamma> {
 }
 ```
 
-`leader` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:881`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L881)
+`leader` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:907`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L907)
 
 ```rust
 /// Procedure 5, Leader.
@@ -2204,7 +2206,7 @@ fn leader(sc: &Scene, gamma: Option<&Gamma>) -> (Point, Step) {
 }
 ```
 
-`occupy` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:923`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L923)
+`occupy` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:949`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L949)
 
 ```rust
 /// Procedure 6, Occupy (with the walker of Section 4.1.7).
@@ -2284,7 +2286,11 @@ fn occupy(sc: &Scene, g: &Gamma) -> (Point, Step) {
         between
             .iter()
             .copied()
-            .min_by(|x, y| dist(*x, pl).partial_cmp(&dist(*y, pl)).unwrap_or(Ordering::Equal))
+            .min_by(|x, y| {
+                dist(*x, pl)
+                    .partial_cmp(&dist(*y, pl))
+                    .unwrap_or(Ordering::Equal)
+            })
             .unwrap_or(v)
     };
     // l. 19-25
@@ -2531,264 +2537,6 @@ pub(crate) fn welzl_recur(
                 r.pop();
             }
         }
-    }
-}
-```
-
----
-
-## 9. Pattern Formation
-
-Every robot builds the same chosen shape from the snapshot — centred on the swarm's average position, sized by its spread — spreads n target marks along it, works out which mark is its own, and walks there. Repeated by all robots, the swarm settles into the shape. This is Robot._pattern_formation and Robot._pattern_terminal in robot.py (Suzuki & Yamashita 1999), generalised from the fixed star to any predefined shape; that any pattern is formable this way is Universal Pattern Formation (Flocchini, Navarra, Pattanayak, Piselli & Santoro, arXiv:2412.10733). The default shape is a 5-pointed star; the selector in the toolbar offers circle, square, triangle and more.
-
-```mermaid
-flowchart TD
-    classDef k_entry fill:#e8eefd,stroke:#2f5bea,color:#111,stroke-width:1.5px
-    classDef k_step fill:#ffffff,stroke:#9aa1ad,color:#111
-    classDef k_decision fill:#fff4dc,stroke:#d18b00,color:#111
-    classDef k_end fill:#e3f6e8,stroke:#1f9d55,color:#111,stroke-width:1.5px
-    classDef k_out fill:#f1f2f5,stroke:#9aa1ad,color:#333
-    subgraph lane0["The crowd"]
-        comp(["Compute my target<br/><small>PatternFormation::compute()</small>"])
-        live["List the robots in view<br/><small>crashed ones dropped · n robots</small>"]
-        few{"Fewer than two robots?"}
-        stay1(["Stay put, done<br/><small>nothing to form</small>"])
-    end
-    subgraph lane1["Agree on a frame"]
-        center["Find the centre<br/><small>average of all positions</small>"]
-        size["Find the size R<br/><small>spread from the centre (RMS)</small>"]
-        flat{"All piled on one spot?<br/><small>R ≈ 0</small>"}
-        stay2(["Stay put, done<br/><small>no size to work with</small>"])
-    end
-    subgraph lane2["Draw the shape"]
-        tmpl["Place n marks on the chosen shape<br/><small>pattern_unit_points() · scaled to centre, R</small>"]
-    end
-    subgraph lane3["Match and move"]
-        sort["Sort robots and marks by angle<br/><small>two rings round the centre</small>"]
-        rot["Pick the best line-up<br/><small>least total travel · tries all n</small>"]
-        mine["Read off my mark<br/><small>my place in the ring</small>"]
-        done{"Everyone within 3% of R of their mark?"}
-        term(["Terminate<br/><small>shape formed</small>"])
-        move[/"Walk to my mark<br/><small>target = my mark</small>"/]
-    end
-    class comp k_entry
-    class live k_step
-    class few k_decision
-    class stay1 k_end
-    class center k_step
-    class size k_step
-    class flat k_decision
-    class stay2 k_end
-    class tmpl k_step
-    class sort k_step
-    class rot k_step
-    class mine k_step
-    class done k_decision
-    class term k_end
-    class move k_out
-    comp --> live
-    live --> few
-    few -- "yes" --> stay1
-    few -- "no" --> center
-    center --> size
-    size --> flat
-    flat -- "yes" --> stay2
-    flat -- "no" --> tmpl
-    tmpl --> sort
-    sort --> rot
-    rot --> mine
-    mine --> done
-    done -- "yes" --> term
-    done -- "no" --> move
-```
-
-- Every robot computes the same centre, size and marks from the same snapshot, so they agree on the shape without communicating or any leader.
-- The size is the root-mean-square distance from the centre, not the farthest robot, so the frame does not jump around the way an SEC-based one can.
-- Which robot takes which mark is decided by sorting both robots and marks by angle and then picking the rotation with the least total travel; that keeps the matching stable so the swarm settles instead of oscillating.
-- It finishes when every robot is within 3% of the size R of its mark. Exact placement is never required, because the shape drifts a little as robots move.
-- Only the template changes between shapes; the frame, matching and termination are identical, so every predefined shape shares this one pipeline on either scheduler.
-- Each activation costs about n² work: it tries all n rotations, each summing n distances.
-
-| Step | What happens |
-| --- | --- |
-| Compute my target | Called from the COMPUTE phase of chart 2 with the robot's snapshot. Robots are oblivious, so it starts from scratch every time. |
-| List the robots in view | Take everyone that has not crashed, and call how many there are n. These are the robots the shape must be shared out among. |
-| Fewer than two robots? | With no one else to form a shape with, there is nothing to do. |
-| Stay put, done | The robot keeps its place and marks itself finished. |
-| Find the centre | Average everyone's positions. Because every robot sees the same dots and averages them the same way, they all agree on this centre without talking. |
-| Find the size R | Measure how spread out the robots are around that centre (a root-mean-square distance). This single number, R, says how big the shape should be. |
-| All piled on one spot? | If the spread is essentially zero there is no room for a shape. |
-| Stay put, done | Nothing meaningful to form; the robot stays where it is and finishes. |
-| Place n marks on the chosen shape | Draw the chosen shape's outline around the centre at size R and spread n evenly spaced target marks along its edges — one mark per robot. The star keeps its original sampling; every other shape is sampled by arc length the same way. |
-| Sort robots and marks by angle | List the robots in the order a clock hand sweeps past them around the centre, and list the marks the same way. Now both are rings in angle order. |
-| Pick the best line-up | The two rings can be lined up n ways (rotations). Try them all and keep the one with the smallest total travel. This is what stops the matching from flip-flopping between turns and oscillating forever. |
-| Read off my mark | Find my own spot in the robot ring, apply the winning line-up, and that says which mark is mine. |
-| Everyone within 3% of R of their mark? | Look at the worst-placed robot. If every robot is within about 3% of R of its mark, the shape is already formed. |
-| Terminate | The robot stops for good; the formation is complete. |
-| Walk to my mark | The mark becomes the robot's target; chart 2 takes over (freeze check, then the move). Next time it wakes, it does all of this again. |
-
-`compute` — [`crates/lcm-algorithms/src/pattern_formation.rs:40`](../crates/lcm-algorithms/src/pattern_formation.rs#L40)
-
-```rust
-#[allow(clippy::cast_precision_loss)]
-fn compute(&self, look: &Look<'_>, _: &mut Rng, scratch: &mut Scratch) -> Decision {
-    let eps = look.model.eps;
-    let me_pos = look.position;
-    let me_id = look.me as usize;
-
-    // Non-crashed (id, position), preserving view order (Python's snapshot filter).
-    scratch.points.clear();
-    scratch.indices.clear();
-    for ((id, p), s) in look
-        .view
-        .id
-        .iter()
-        .zip(&look.view.pos)
-        .zip(&look.view.state)
-    {
-        if *s != RobotState::Crash {
-            scratch.points.push(*p);
-            scratch.indices.push(*id as usize);
-        }
-    }
-    let n = scratch.points.len();
-    let stay = Decision {
-        target: me_pos,
-        terminate: true,
-        overlay: OverlayUpdate::Keep,
-    };
-    if n <= 1 {
-        return stay;
-    }
-
-    // Common frame: centroid + RMS radius.
-    let inv_n = 1.0 / n as f64;
-    let (mut ox, mut oy) = (0.0, 0.0);
-    for p in &scratch.points {
-        ox += p.x;
-        oy += p.y;
-    }
-    ox *= inv_n;
-    oy *= inv_n;
-    let mut sum_sq = 0.0;
-    for p in &scratch.points {
-        let (dx, dy) = (p.x - ox, p.y - oy);
-        sum_sq += dx * dx + dy * dy;
-    }
-    let r = libm::sqrt(sum_sq * inv_n);
-    if r < eps {
-        return stay; // swarm collapsed to a point
-    }
-
-    // The index of this robot in the filtered list.
-    let Some(my_idx) = scratch.indices.iter().position(|&id| id == me_id) else {
-        return stay;
-    };
-
-    // Target points: the normalised template of the chosen shape, placed in the frame.
-    let unit = template(self.shape, self.custom.as_deref(), n).0;
-    let targets: Vec<Point> = unit
-        .iter()
-        .map(|u| Point::new(ox + r * u.x, oy + r * u.y))
-        .collect();
-
-    // A custom pattern has no angular order that is sure to stay put while
-    // robots move (points at equal angles, or nested at different radii), so the angular matching below can cycle forever.
-    // Match by globally nearest pairs instead: every robot computes the same
-    // assignment from the same snapshot, and once each robot is near its slot the
-    // assignment no longer changes.
-    if self.custom.is_some() {
-        let assign = nearest_pairs(&scratch.points, &scratch.indices, &targets);
-        let mut err = 0.0_f64;
-        for (i, &t) in assign.iter().enumerate() {
-            err = err.max(dist(scratch.points[i], targets[t]));
-        }
-        return Decision {
-            target: targets[assign[my_idx]],
-            // Much tighter than the shapes' 3%: a robot that stops for good keeps
-            // its place while the frame still drifts with the others, so a loose
-            // tolerance leaves the finished pattern visibly bent.
-            terminate: err < (r * 1e-3).max(eps),
-            overlay: OverlayUpdate::Keep,
-        };
-    }
-
-    // Angle (and radius) about the centroid, used as the sort key.
-    let angle_radius = |p: &Point| (libm::atan2(p.y - oy, p.x - ox), libm::hypot(p.x - ox, p.y - oy));
-
-    // Robots sorted by (angle, radius, id) — id makes it a total, stable order.
-    let mut robot_order: Vec<usize> = (0..n).collect();
-    robot_order.sort_by(|&a, &b| {
-        let (aa, ar) = angle_radius(&scratch.points[a]);
-        let (ba, br) = angle_radius(&scratch.points[b]);
-        aa.partial_cmp(&ba)
-            .unwrap()
-            .then(ar.partial_cmp(&br).unwrap())
-            .then(scratch.indices[a].cmp(&scratch.indices[b]))
-    });
-    // Targets sorted by (angle, radius); stable sort breaks exact ties by index.
-    let mut target_order: Vec<usize> = (0..n).collect();
-    target_order.sort_by(|&a, &b| {
-        let (aa, ar) = angle_radius(&targets[a]);
-        let (ba, br) = angle_radius(&targets[b]);
-        aa.partial_cmp(&ba).unwrap().then(ar.partial_cmp(&br).unwrap())
-    });
-    let rp: Vec<Point> = robot_order.iter().map(|&k| scratch.points[k]).collect();
-    let tp: Vec<Point> = target_order.iter().map(|&k| targets[k]).collect();
-
-    // The cyclic rotation that best aligns the two angle-sorted rings, by total
-    // squared displacement. Tie-break to the smallest offset (strict 1e-9 margin).
-    let mut best_s = 0usize;
-    let mut best_cost: Option<f64> = None;
-    for s in 0..n {
-        let mut cost = 0.0;
-        for i in 0..n {
-            let t = tp[(i + s) % n];
-            let (dx, dy) = (rp[i].x - t.x, rp[i].y - t.y);
-            cost += dx * dx + dy * dy;
-        }
-        if best_cost.is_none_or(|b| cost < b - 1e-9) {
-            best_cost = Some(cost);
-            best_s = s;
-        }
-    }
-
-    let my_rank = robot_order.iter().position(|&k| k == my_idx).unwrap();
-    let my_target = tp[(my_rank + best_s) % n];
-    let mut err = 0.0_f64;
-    for i in 0..n {
-        err = err.max(dist(rp[i], tp[(i + best_s) % n]));
-    }
-    // `_pattern_terminal`: everyone within 3% of the frame scale (or eps).
-    let terminate = err < (r * 0.03).max(eps);
-
-    Decision {
-        target: my_target,
-        terminate,
-        overlay: OverlayUpdate::Keep,
-    }
-}
-```
-
-`pattern_unit_points` — [`crates/lcm-algorithms/src/pattern_formation.rs:238`](../crates/lcm-algorithms/src/pattern_formation.rs#L238)
-
-```rust
-/// The normalised template (zero centroid, unit RMS radius) of `shape`, as `n`
-/// points. The star keeps its original arc-length sampling untouched; every
-/// other shape is sampled evenly by arc length along its outline and normalised
-/// the same way, so all shapes share one embedding, matching and termination
-/// path. This is the only place the chosen pattern enters the algorithm.
-fn pattern_unit_points(shape: PatternShape, n: usize) -> Vec<Point> {
-    match shape {
-        PatternShape::Star => star_unit_points(n),
-        PatternShape::Circle => normalise(circle_points(n)),
-        PatternShape::Square => normalise(sample_closed(&regular_polygon(4, PI / 4.0), n)),
-        PatternShape::Triangle => normalise(sample_closed(&regular_polygon(3, PI / 2.0), n)),
-        PatternShape::Pentagon => normalise(sample_closed(&regular_polygon(5, PI / 2.0), n)),
-        PatternShape::Hexagon => normalise(sample_closed(&regular_polygon(6, 0.0), n)),
-        PatternShape::Line => normalise(sample_open(&line_outline(), n)),
-        PatternShape::Cross => normalise(sample_closed(&cross_outline(), n)),
-        PatternShape::Heart => normalise(sample_closed(&heart_outline(), n)),
     }
 }
 ```

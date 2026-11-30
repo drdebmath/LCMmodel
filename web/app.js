@@ -62,16 +62,9 @@ function config() {
 }
 
 /** The algorithms that form a pattern chosen in the toolbar's pattern list. */
-const PATTERN_ALGORITHMS = ["PatternFormation", "SqPatternFormation"];
+const PATTERN_ALGORITHMS = ["SqPatternFormation"];
 /** One robot per pattern point: the Robots slider follows the chosen pattern and is locked. */
 const onePerPoint = () => PATTERN_ALGORITHMS.includes($("algorithm").value);
-/**
- * Registered algorithms the page does not offer. PatternFormation, the robot.py port, duplicates
- * Sequential Pattern Formation outside the paper's model; it stays in the core for the CLI and the
- * recorded-run parity tests (fixtures/pattern_formation_*.json).
- */
-const HIDDEN_ALGORITHMS = ["PatternFormation"];
-
 /** The pattern list applies only to the pattern-formation algorithms; hide it otherwise. */
 function syncPatternVisibility() {
   const on = PATTERN_ALGORITHMS.includes($("algorithm").value);
@@ -140,7 +133,7 @@ function showPatternProblem() {
   $("pattern_count").textContent = onePerPoint()
     ? `${points.length} point${s} = ${points.length} robot${s}`
     : `${points.length} point${s}: ${points.length} robot${s}`;
-  // PatternFormation: one robot per point, so the Robots slider follows the points and is locked.
+  // One robot per point, so the Robots slider follows the points and is locked.
   if (points.length) settings.lockRobots(onePerPoint() ? points.length : null);
   $("pattern_error").hidden = !errors.length;
   $("pattern_error").textContent = errors.length ? `Line ${errors[0].line}: ${errors[0].message}` : "";
@@ -373,8 +366,7 @@ $("examples_menu").addEventListener("keydown", (e) => {
   items[(to + items.length) % items.length].focus();
 });
 
-client.on("ready", ({ algorithms: all, patterns }) => {
-  const list = all.filter((a) => !HIDDEN_ALGORITHMS.includes(a.key));
+client.on("ready", ({ algorithms: list, patterns }) => {
   algorithms = list;
   $("algorithm").innerHTML = list.map((a) => `<option value="${a.key}">${a.name}</option>`).join("");
   const asked = list.find((a) => a.key === link.algorithm);

@@ -227,7 +227,10 @@ impl Pattern {
             .iter()
             .map(|&p| {
                 let p = m(p);
-                Point::new(o.x + rho * (c * p.x - s * p.y), o.y + rho * (s * p.x + c * p.y))
+                Point::new(
+                    o.x + rho * (c * p.x - s * p.y),
+                    o.y + rho * (s * p.x + c * p.y),
+                )
             })
             .collect()
     }
@@ -250,7 +253,11 @@ fn mu_hat(pts: &[Point]) -> Vec<(usize, f64)> {
         angle_of(pts[a])
             .partial_cmp(&angle_of(pts[b]))
             .unwrap_or(Ordering::Equal)
-            .then(norm(pts[a]).partial_cmp(&norm(pts[b])).unwrap_or(Ordering::Equal))
+            .then(
+                norm(pts[a])
+                    .partial_cmp(&norm(pts[b]))
+                    .unwrap_or(Ordering::Equal),
+            )
     });
     let mut rays: Vec<(f64, Vec<usize>)> = Vec::new();
     for i in by_angle {
@@ -270,7 +277,11 @@ fn mu_hat(pts: &[Point]) -> Vec<(usize, f64)> {
         }
     }
     for (_, members) in &mut rays {
-        members.sort_by(|&a, &b| norm(pts[a]).partial_cmp(&norm(pts[b])).unwrap_or(Ordering::Equal));
+        members.sort_by(|&a, &b| {
+            norm(pts[a])
+                .partial_cmp(&norm(pts[b]))
+                .unwrap_or(Ordering::Equal)
+        });
     }
     let m = rays.len();
     let mut ray_of = vec![0usize; pts.len()];
@@ -603,7 +614,12 @@ impl<'a> Scene<'a> {
         if !self.on_sec(p) {
             return false;
         }
-        let others: Vec<Point> = self.pts.iter().copied().filter(|&x| !self.at(x, p)).collect();
+        let others: Vec<Point> = self
+            .pts
+            .iter()
+            .copied()
+            .filter(|&x| !self.at(x, p))
+            .collect();
         if others.is_empty() {
             return true;
         }
@@ -684,7 +700,10 @@ impl<'a> Scene<'a> {
             .iter()
             .enumerate()
             .min_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(Ordering::Equal))?;
-        if g.iter().enumerate().any(|(j, &x)| j != i && x <= min + ANG_TOL) {
+        if g.iter()
+            .enumerate()
+            .any(|(j, &x)| j != i && x <= min + ANG_TOL)
+        {
             return None; // (i) θ₁ is not the unique smallest angle
         }
         let (a, b) = (rays[i], rays[(i + 1) % m]);
@@ -692,8 +711,16 @@ impl<'a> Scene<'a> {
             return None; // (ii) both points must be robot positions
         }
         match (self.on_sec(a.at), self.on_sec(b.at)) {
-            (false, true) => Some(LeaderSeq { s_in: a.at, q_j: b.at, dir: 1.0 }),
-            (true, false) => Some(LeaderSeq { s_in: b.at, q_j: a.at, dir: -1.0 }),
+            (false, true) => Some(LeaderSeq {
+                s_in: a.at,
+                q_j: b.at,
+                dir: 1.0,
+            }),
+            (true, false) => Some(LeaderSeq {
+                s_in: b.at,
+                q_j: a.at,
+                dir: -1.0,
+            }),
             _ => None, // (ii) one inside SEC(Q), the other on it
         }
     }
@@ -771,12 +798,10 @@ impl<'a> Scene<'a> {
     }
 
     fn same_set(&self, placed: &[Point]) -> bool {
-        placed.len() == self.pts.len()
-            && placed.iter().all(|&p| self.occupied(p))
-            && {
-                let index = PointIndex::new(placed);
-                self.pts.iter().all(|&x| index.any_within(x, self.tol))
-            }
+        placed.len() == self.pts.len() && placed.iter().all(|&p| self.occupied(p)) && {
+            let index = PointIndex::new(placed);
+            self.pts.iter().all(|&x| index.any_within(x, self.tol))
+        }
     }
 }
 
@@ -794,11 +819,12 @@ fn separate(pts: &[Point], q: Point, min_move: f64) -> Point {
         .into_iter()
         .chain(pts.iter().copied().filter(|&p| sc.at(p, q1)))
         .collect();
-    match on
-        .iter()
-        .min_by(|a, b| dist(**a, q).partial_cmp(&dist(**b, q)).unwrap_or(Ordering::Equal))
-    {
-        None => q1,                                                    // l. 2-3
+    match on.iter().min_by(|a, b| {
+        dist(**a, q)
+            .partial_cmp(&dist(**b, q))
+            .unwrap_or(Ordering::Equal)
+    }) {
+        None => q1,                                                      // l. 2-3
         Some(&q2) => Point::new(0.5 * (q.x + q2.x), 0.5 * (q.y + q2.y)), // l. 5-6
     }
 }
@@ -869,7 +895,7 @@ fn last(pat: &Pattern, sc: &Scene) -> Option<(Point, Step)> {
 /// Procedure 4, Overlap.
 fn overlap(pat: &Pattern, sc: &Scene) -> Option<Gamma> {
     let lam = sc.leader_seq(&sc.rays(&sc.robot_items()))?; // l. 2
-    // l. 1, 3-4: p̂ᵢ on q_j, the order of μ̂ following λ(Q)'s clockwise direction.
+                                                           // l. 1, 3-4: p̂ᵢ on q_j, the order of μ̂ following λ(Q)'s clockwise direction.
     let (anchor, d) = pat.anchors[0];
     let mirror = (d > 0.0) != (lam.dir > 0.0);
     Some(Gamma {
@@ -997,7 +1023,11 @@ fn occupy(sc: &Scene, g: &Gamma) -> (Point, Step) {
         between
             .iter()
             .copied()
-            .min_by(|x, y| dist(*x, pl).partial_cmp(&dist(*y, pl)).unwrap_or(Ordering::Equal))
+            .min_by(|x, y| {
+                dist(*x, pl)
+                    .partial_cmp(&dist(*y, pl))
+                    .unwrap_or(Ordering::Equal)
+            })
             .unwrap_or(v)
     };
     // l. 19-25
@@ -1021,7 +1051,9 @@ fn sqpf(pat: &Pattern, sc: &Scene) -> (Point, Step) {
     match overlap(pat, sc) {
         None => leader(sc, None), // l. 10-12
         Some(g) => {
-            let has = sc.leader_seq(&sc.rays(&sc.gamma_items(&g.placed))).is_some();
+            let has = sc
+                .leader_seq(&sc.rays(&sc.gamma_items(&g.placed)))
+                .is_some();
             if has {
                 occupy(sc, &g) // l. 14-15
             } else {
@@ -1044,7 +1076,10 @@ fn map_pair(pat: &Pattern, pa: usize, pb: usize, x: Point, y: Point, mirror: boo
         .iter()
         .map(|&p| {
             let d = sub(m(p), a);
-            Point::new(x.x + s * (cs * d.x - sn * d.y), x.y + s * (sn * d.x + cs * d.y))
+            Point::new(
+                x.x + s * (cs * d.x - sn * d.y),
+                x.y + s * (sn * d.x + cs * d.y),
+            )
         })
         .collect()
 }
@@ -1109,7 +1144,11 @@ fn sqpf_prime(pat: &Pattern, sc: &Scene) -> (Point, Step) {
     }
     if sc.pts.len() > k {
         // l. 13-17
-        let target = if dist(q, q2) < dist(q, q1) - sc.tol { q2 } else { q1 };
+        let target = if dist(q, q2) < dist(q, q1) - sc.tol {
+            q2
+        } else {
+            q1
+        };
         if sc.robots_on(q, target).is_empty() {
             return (target, Step::PrimeEqualize);
         }
@@ -1163,10 +1202,18 @@ fn sqpf_prime(pat: &Pattern, sc: &Scene) -> (Point, Step) {
             .filter(|&p| {
                 free.iter()
                     .copied()
-                    .min_by(|x, y| dist(*x, p).partial_cmp(&dist(*y, p)).unwrap_or(Ordering::Equal))
+                    .min_by(|x, y| {
+                        dist(*x, p)
+                            .partial_cmp(&dist(*y, p))
+                            .unwrap_or(Ordering::Equal)
+                    })
                     .is_some_and(|c| sc.at(c, q))
             })
-            .min_by(|x, y| dist(*x, q).partial_cmp(&dist(*y, q)).unwrap_or(Ordering::Equal));
+            .min_by(|x, y| {
+                dist(*x, q)
+                    .partial_cmp(&dist(*y, q))
+                    .unwrap_or(Ordering::Equal)
+            });
         if let Some(pi) = mine {
             if sc.robots_on(q, pi).is_empty() {
                 return (pi, Step::PrimeOccupy); // l. 25-26
@@ -1366,8 +1413,18 @@ pub fn shape_points(shape: PatternShape) -> Vec<Point> {
         PatternShape::Cross => {
             let (l, w) = (S, 0.35 * S);
             [
-                (w, w), (w, l), (-w, l), (-w, w), (-l, w), (-l, -w),
-                (-w, -w), (-w, -l), (w, -l), (w, -w), (l, -w), (l, w),
+                (w, w),
+                (w, l),
+                (-w, l),
+                (-w, w),
+                (-l, w),
+                (-l, -w),
+                (-w, -w),
+                (-w, -l),
+                (w, -l),
+                (w, -w),
+                (l, -w),
+                (l, w),
             ]
             .iter()
             .map(|&(x, y)| Point::new(x, y))
@@ -1435,7 +1492,8 @@ pub fn plan(config: &SimConfig) -> Result<Plan, ConfigError> {
     }
     if config.num_of_faults > 0 {
         return refuse(
-            "Sequential Pattern Formation assumes no faulty robots: set Faulty robots to 0".to_owned(),
+            "Sequential Pattern Formation assumes no faulty robots: set Faulty robots to 0"
+                .to_owned(),
         );
     }
     let pattern = pattern_of(config).map_err(ConfigError::Unsupported)?;
@@ -1474,8 +1532,18 @@ mod tests {
     fn mu_hat_is_independent_of_the_pattern_frame() {
         // The same pattern given rotated, reflected and scaled has a placement
         // that is the same set of points.
-        let base = vec![p(0.0, 1.0), p(1.0, 0.2), p(0.3, -0.9), p(-0.8, -0.5), p(-0.6, 0.6), p(0.1, 0.3)];
-        let other: Vec<Point> = base.iter().map(|q| p(3.0 * q.y + 5.0, 3.0 * q.x - 2.0)).collect();
+        let base = vec![
+            p(0.0, 1.0),
+            p(1.0, 0.2),
+            p(0.3, -0.9),
+            p(-0.8, -0.5),
+            p(-0.6, 0.6),
+            p(0.1, 0.3),
+        ];
+        let other: Vec<Point> = base
+            .iter()
+            .map(|q| p(3.0 * q.y + 5.0, 3.0 * q.x - 2.0))
+            .collect();
         let (a, b) = (Pattern::new(&base).unwrap(), Pattern::new(&other).unwrap());
         let at = p(10.0, 0.0);
         let o = p(0.0, 0.0);
@@ -1496,7 +1564,9 @@ mod tests {
     fn separate_goes_one_unit_along_the_own_x_axis_or_halfway_to_the_blocker() {
         let o = p(0.0, 0.0);
         assert_eq!(separate(&[o, p(5.0, 5.0)], o, 0.0), p(1.0, 0.0));
-        assert_eq!(separate(&[o, p(0.5, 0.0), p(5.0, 5.0)], o, 0.0), p(0.25, 0.0));
+        assert_eq!(
+            separate(&[o, p(0.5, 0.0), p(5.0, 5.0)], o, 0.0),
+            p(0.25, 0.0)
+        );
     }
 }
-

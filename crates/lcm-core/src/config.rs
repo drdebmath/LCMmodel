@@ -176,7 +176,7 @@ pub enum ScheduleEnd {
     Await,
 }
 
-/// Pattern Formation target: which predefined shape the robots form.
+/// Sequential Pattern Formation target: which predefined shape the robots form.
 ///
 /// Backed by Universal Pattern Formation (Flocchini, Navarra, Pattanayak,
 /// Piselli & Santoro, arXiv:2412.10733): under a sequential scheduler oblivious
@@ -187,7 +187,7 @@ pub enum ScheduleEnd {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum PatternShape {
-    /// A 5-pointed star (the original Pattern Formation template).
+    /// A 5-pointed star.
     #[default]
     Star,
     /// Points evenly spaced around a circle.
@@ -213,13 +213,13 @@ pub enum PatternShape {
 #[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct SimConfig {
     pub algorithm: String,
-    /// Pattern Formation only: which predefined shape to form. Ignored by the
-    /// other algorithms. Defaults to the 5-pointed star.
+    /// Sequential Pattern Formation only: which predefined shape to form.
+    /// Ignored by the other algorithms. Defaults to the 5-pointed star.
     pub target_pattern: PatternShape,
-    /// Pattern Formation only: a user-given pattern as world points, used
-    /// instead of `target_pattern` when set. Only its shape matters (it is formed
-    /// up to translation, rotation, reflection and scale). PatternFormation needs
-    /// exactly one point per robot; SqPatternFormation at most one per robot.
+    /// Sequential Pattern Formation only: a user-given pattern as world points,
+    /// used instead of `target_pattern` when set. Only its shape matters (it is
+    /// formed up to translation, rotation, reflection and scale). There must be
+    /// at least as many robots as points.
     pub target_points: Option<Vec<[f64; 2]>>,
     pub num_of_robots: u32,
     pub initial_positions: Option<Vec<[f64; 2]>>,
@@ -428,9 +428,12 @@ impl SimConfig {
             }
         }
         if let Some(points) = &self.target_points {
-            // How many points a pattern needs is the algorithm's business: one per
-            // robot for PatternFormation, at most one per robot for SqPatternFormation.
-            if points.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
+            // How many points a pattern needs is the algorithm's business
+            // (SqPatternFormation: at most one per robot).
+            if points
+                .iter()
+                .any(|p| !p[0].is_finite() || !p[1].is_finite())
+            {
                 return Err(ConfigError::Unsupported(
                     "target_points must be finite numbers".to_owned(),
                 ));
