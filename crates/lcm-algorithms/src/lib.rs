@@ -10,9 +10,11 @@
 //!
 //! Gathering and SEC are ported; they drive the core's parity tests. Uniform
 //! Circle Formation, Go-To-Center, Spreading and TwoTask are ported too.
-//! SqGathering (Algorithm 8 of the sequential-schedulers paper) is new: it
-//! refuses any scheduler but the sequential one. The other algorithms are new
-//! too; each module names its paper and section.
+//! SqGathering (Algorithm 8 of the sequential-schedulers paper) and Sequential
+//! Pattern Formation (its Algorithms 1 and 7, SqPF / SqPF′) are new: they refuse
+//! any scheduler but the sequential one, and SqPF runs its robots in the paper's
+//! model (private coordinate systems, no identities, no multiplicity detection).
+//! The other algorithms are new too; each module names its paper and section.
 
 mod circle_formation;
 pub mod compass_gathering;
@@ -24,6 +26,7 @@ pub mod randomized_gathering;
 mod sec;
 mod spreading;
 pub mod sq_gathering;
+pub mod sq_pattern_formation;
 pub mod sq_trace;
 
 pub use circle_formation::CircleFormation;
@@ -32,6 +35,7 @@ pub use go_to_center::GoToCenter;
 pub use sec::Sec;
 pub use spreading::Spreading;
 pub use sq_gathering::SqGathering;
+pub use sq_pattern_formation::SqPatternFormation;
 
 use lcm_core::{
     Algorithm, Assignment, ConfigError, Plan, SchedulerKind, SimConfig, Simulation, TaskColor,
@@ -79,6 +83,21 @@ fn two_task(_: &SimConfig) -> Result<Plan, ConfigError> {
     })
 }
 
+/// The predefined pattern shapes offered to the UI, as
+/// `(key, display name)`. The key is the lowercase `PatternShape` name the
+/// frontend sends back in `target_pattern`.
+pub const PATTERNS: &[(&str, &str)] = &[
+    ("star", "Star"),
+    ("circle", "Circle"),
+    ("square", "Square"),
+    ("triangle", "Triangle"),
+    ("pentagon", "Pentagon"),
+    ("hexagon", "Hexagon"),
+    ("line", "Line"),
+    ("cross", "Cross"),
+    ("heart", "Heart"),
+];
+
 pub const REGISTRY: &[Entry] = &[
     Entry {
         key: "Gathering",
@@ -94,6 +113,11 @@ pub const REGISTRY: &[Entry] = &[
         key: "CircleFormation",
         name: "Uniform Circle Formation",
         build: one::<CircleFormation>,
+    },
+    Entry {
+        key: "SqPatternFormation",
+        name: "Sequential Pattern Formation",
+        build: sq_pattern_formation::plan,
     },
     Entry {
         key: "GoToCenter",
@@ -147,7 +171,7 @@ pub const REGISTRY: &[Entry] = &[
 #[must_use]
 pub fn requirements(key: &str) -> (bool, bool) {
     match key {
-        "SqGathering" | "CrashGathering" => (true, true),
+        "SqGathering" | "CrashGathering" | "SqPatternFormation" => (true, true),
         _ => (false, false),
     }
 }
@@ -170,6 +194,13 @@ pub fn notes(key: &str, config: &SimConfig) -> Vec<String> {
         ],
         _ => Vec::new(),
     }
+}
+
+/// `true` when algorithm `key` runs only with non-rigid movement and a
+/// minimum move δ > 0 (the model of the paper it comes from).
+#[must_use]
+pub fn needs_non_rigid(key: &str) -> bool {
+    key == "SqPatternFormation"
 }
 
 /// The plan of algorithm `key` for a run with this `config`.

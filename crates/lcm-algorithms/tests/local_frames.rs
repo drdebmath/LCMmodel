@@ -46,12 +46,25 @@ fn agreement(key: &str, chirality: bool) -> f64 {
         ..SimConfig::default()
     };
     // Two-robot algorithms refuse the default swarm: build them for two.
+    // Sequential Pattern Formation refuses rigid moves (its paper's model):
+    // build it with non-rigid moves of at least δ.
     let plan = lcm_algorithms::plan(key, &config)
         .or_else(|_| {
             lcm_algorithms::plan(
                 key,
                 &SimConfig {
                     num_of_robots: 2,
+                    ..config.clone()
+                },
+            )
+        })
+        .or_else(|_| {
+            lcm_algorithms::plan(
+                key,
+                &SimConfig {
+                    rigid_movement: false,
+                    delta: Some(5.0),
+                    num_of_robots: 10,
                     ..config.clone()
                 },
             )
@@ -136,6 +149,11 @@ fn frame_invariance_of_every_algorithm() {
         // half turn, so the widest gap has a twin and the robot takes the
         // first in its own angular order. Either is a legal move in the paper.
         "MutualVisibility",
+        // Sequential Pattern Formation: with fewer robot positions than pattern
+        // points it runs Procedure Separate, which moves "along its own x-axis"
+        // (arXiv:2412.10733, Procedure 2). Every other step is checked
+        // frame-invariant in tests/sq_pattern_formation.rs.
+        "SqPatternFormation",
     ];
     for (key, rotated, mirrored) in table {
         if FRAME_DEPENDENT.contains(&key) {
