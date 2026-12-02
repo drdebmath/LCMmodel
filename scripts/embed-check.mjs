@@ -60,6 +60,7 @@ check("link: algorithm, exact points, visibility, scheduler, speeds and seed are
   set.algorithm === "GoToCenter" && set.pattern === "custom" && !set.unlimited && set.radius === 100 && set.scheduler === "sequential"
   && set.gap === "none" && set.speed === 10 && set.seed === 3 && set.playback === "turn:1"
   && JSON.stringify(set.xy) === JSON.stringify([[-80, 10], [0, 0], [95, -5]]), JSON.stringify(set));
+check("link: the full page, in no frame, has no host to talk to", (await js("window.lcm.host.active")) === false);
 check("link: the full page keeps its panels and does not start by itself",
   (await js("window.lcm.state")) === "ready" && (await js("!document.body.classList.contains('embed') && getComputedStyle(document.getElementById('settings')).display !== 'none'")));
 
@@ -324,6 +325,71 @@ for (const [id, algorithm] of DEMOS) {
   check(`embed: the ${algorithm} demo, played to the end, keeps every robot and circle in its box, near the middle`,
     ended && view.out === 0 && view.offX < 0.15 && view.offY < 0.15, JSON.stringify({ ended, ...view }));
 }
+
+// ── driven by the page that embeds it (mm:* messages, web/kit/link-kit.js) ──
+// The host page talks to the demo with window.postMessage only; here it also looks inside, to check the answers.
+await size(1000, 800);
+const HOST = (query, id = "driven") => `<!doctype html><html><head><meta charset="utf-8"><script>
+  window.heard = [];
+  const frame = () => document.getElementById("${id}").contentWindow;
+  addEventListener("message", (e) => { if (e.source === frame()) window.heard.push(e.data); });
+  let n = 0;
+  window.ask = (type, params = {}) => new Promise((resolve) => {
+    const id = "q" + (++n);
+    const on = (e) => { if (e.source !== frame() || e.data?.id !== id) return; removeEventListener("message", on); resolve(e.data); };
+    addEventListener("message", on);
+    setTimeout(() => { removeEventListener("message", on); resolve({ type: "silence" }); }, 4000);
+    frame().postMessage({ type, id, ...params }, "*");
+  });
+</script></head><body style="margin:8px"><iframe id="${id}" style="width:500px;height:400px" src="${base}/?embed&autoplay=0&${query}"></iframe></body></html>`;
+await openBlank(HOST("algorithm=Gathering&robots=20&seed=1"));
+const driven = frameOf("driven");
+const heardReady = await until(`window.heard.some((m) => m.type === "mm:ready")`, 15000);
+const ready = await js(`window.heard.find((m) => m.type === "mm:ready") ?? null`);
+check("mm:ready: the demo tells its host it can be driven, with its methods and state",
+  heardReady && ready.sim === "lcm" && ["play", "pause", "step", "reset", "set", "state"].every((m) => ready.methods.includes(m))
+  && ready.state.state === "ready" && ready.state.algorithm === "Gathering" && ready.state.robots === 20 && ready.state.time === 0, JSON.stringify(ready).slice(0, 300));
+const told = await js(`window.ask("mm:state")`);
+check("mm:state: answers with the run's state", told.type === "mm:state" && told.sim === "lcm" && told.event === "reply"
+  && told.state.state === "ready" && told.state.settings.num_of_robots === 20 && told.state.speed === "10", JSON.stringify(told).slice(0, 300));
+const played = await js(`window.ask("mm:play")`);
+check("mm:play: starts the run", played.type === "mm:state" && played.state.state === "running" && (await js(`${driven}.lcm.state`)) === "running", JSON.stringify(played.state ?? played).slice(0, 200));
+check("mm:state: the host also hears the change by itself", await js(`window.heard.some((m) => m.type === "mm:state" && m.event === "update" && m.state.state === "running")`));
+await until(`${driven}.lcm.stats.time > 0`, 5000);
+const paused = await js(`window.ask("mm:pause")`);
+check("mm:pause: pauses it", paused.type === "mm:state" && paused.state.state === "paused" && (await js(`${driven}.lcm.state`)) === "paused", JSON.stringify(paused.state ?? paused).slice(0, 200));
+await sleep(300);
+const eventsBefore = (await js(`window.ask("mm:state")`)).state.events;
+const stepped = await js(`window.ask("mm:step", { unit: "event", count: 3 })`);
+check("mm:step: runs that many events and stays paused", stepped.type === "mm:state" && stepped.state.state === "paused" && stepped.state.events === eventsBefore + 3,
+  JSON.stringify({ eventsBefore, after: stepped.state?.events, state: stepped.state?.state }));
+const again = await js(`window.ask("mm:reset")`);
+check("mm:reset: starts the case again from the beginning", again.type === "mm:state" && again.state.state === "ready" && again.state.time === 0 && again.state.events === 0, JSON.stringify(again.state ?? again).slice(0, 200));
+const changed2 = await js(`window.ask("mm:set", { settings: { robots: 12, scheduler: "ssync" }, speed: "max" })`);
+check("mm:set: changes settings (by key or short name) and the speed, and builds the new run",
+  changed2.type === "mm:state" && changed2.state.state === "ready" && changed2.state.robots === 12 && changed2.state.settings.scheduler === "ssync" && changed2.state.speed === "max"
+  && (await js(`${driven}.lcm.renderer.frame.flags.length`)) === 12 && (await js(`${driven}.document.getElementById("playback").value`)) === "Infinity", JSON.stringify(changed2.state ?? changed2).slice(0, 300));
+const one = await js(`window.ask("mm:set", { key: "num_of_robots", value: 9, algorithm: "SEC" })`);
+check("mm:set: one setting by key and value, and the algorithm", one.type === "mm:state" && one.state.robots === 9 && one.state.algorithm === "SEC", JSON.stringify(one.state ?? one).slice(0, 200));
+const refused = await js(`window.ask("mm:set", { key: "no_such_setting", value: 1 })`);
+check("mm:set: an unknown setting is refused with mm:error, and nothing changes", refused.type === "mm:error" && /no_such_setting/.test(refused.error)
+  && (await js(`${driven}.lcm.settings.values.num_of_robots`)) === 9, JSON.stringify(refused));
+const called = await js(`window.ask("mm:call", { method: "play" })`);
+check("mm:call: the same methods through one message type, answered with mm:result", called.type === "mm:result" && called.ok === true && called.result.algorithm === "SEC", JSON.stringify(called).slice(0, 200));
+const unknown = await js(`window.ask("mm:call", { method: "fly" })`);
+check("mm:call: an unknown method is an error result", unknown.type === "mm:result" && unknown.ok === false && /fly/.test(unknown.error), JSON.stringify(unknown));
+check("mm:state: the host hears the end of the run", await until(`window.heard.some((m) => m.type === "mm:state" && m.event === "end" && m.state.state === "ended")`, 30000),
+  await js(`JSON.stringify(window.heard.slice(-2)).slice(0, 300)`));
+await shot("embed-driven");
+// origin=…: only that host is listened to and answered.
+await openBlank(HOST(`algorithm=Gathering&robots=20&seed=1&origin=${encodeURIComponent(base)}`));
+check("mm, origin= this host: it is heard and answered", (await until(`window.heard.some((m) => m.type === "mm:ready")`, 15000)) && (await js(`window.ask("mm:play")`)).state?.state === "running");
+await openBlank(HOST("algorithm=Gathering&robots=20&seed=1&origin=https://example.org"));
+await until(`${driven}?.lcm?.renderer?.frame`, 15000);
+await js(`${driven}.lcm.ready`);
+const stranger = await js(`window.ask("mm:play")`);
+check("mm, origin= another host: this page is neither told nor obeyed", stranger.type === "silence" && (await js(`window.heard.length`)) === 0 && (await js(`${driven}.lcm.state`)) === "ready",
+  JSON.stringify({ stranger, heard: await js("window.heard.length"), state: await js(`${driven}.lcm.state`) }));
 
 // ── boxes of different sizes ───────────────────────────────────────────────
 // Tiny, short and wide, tall and narrow: the buttons fit, the full-page link never sits under them (it

@@ -1,26 +1,52 @@
 /* Robot inspector: a tooltip for the robot under the pointer, and a card
  * with everything the core knows about the selected robot, refreshed while
- * the simulation runs. */
-import { COLORS, STATE_NAMES, colorIndex } from "./renderer.js";
+ * the simulation runs.
+ *
+ * The card is the shared one (kit/shell.js: createInspector), with its six row groups in the fixed order:
+ * identity, position, local view, memory / light / state, next move, why. This file fills them for an LCM
+ * robot: the local view is counted and drawn from the frame on screen (who is within its visibility radius,
+ * in its own axes when the page knows them), the rest comes from the core (`robot_info`, `explain`). */
+import { createInspector } from "./kit/shell.js";
+import { COLORS, STATE_NAMES, colorIndex, dotHtml, fmtDistance } from "./renderer.js";
 
 const fmt = (v, d = 3) => (v == null ? "—" : Number(v).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
 const point = (p) => (p ? `${fmt(p[0], 2)}, ${fmt(p[1], 2)}` : "—");
 const FAULTS = { None: "none", Crash: "crash", Byzantine: "Byzantine", Omission: "omission", Delay: "delay" };
+const INSET_DOTS = 1500;   // the local view draws at most this many of the robots seen
+const EXPLAIN_LIMIT = 2000; // the worker asks the core "why" only for swarms up to this size (worker.js)
 
 export function stateLabel(frame, i) {
   const c = COLORS[colorIndex(frame.flags[i], frame.fault[i], frame.task[i])];
-  return { label: c.label, fill: c.fill, state: STATE_NAMES[frame.flags[i] & 3] };
+  return { key: c.key, label: c.label, fill: c.fill, dot: dotHtml(c), state: STATE_NAMES[frame.flags[i] & 3] };
+}
+
+/** What robot `i` perceives in frame `f`: the others within its visibility radius `V` (null: all of them). */
+function localView(f, i, V) {
+  const xy = f.xy, n = f.flags.length, x = xy[2 * i], y = xy[2 * i + 1];
+  const seen = [];
+  let nearest = Infinity, farthest = 0;
+  for (let j = 0; j < n; j++) {
+    if (j === i) continue;
+    const d = Math.hypot(xy[2 * j] - x, xy[2 * j + 1] - y);
+    if (V != null && d > V) continue;
+    seen.push(j);
+    if (d < nearest) nearest = d;
+    if (d > farthest) farthest = d;
+  }
+  return { seen, others: n - 1, nearest: seen.length ? nearest : null, farthest };
 }
 
 export class Inspector {
   constructor({ card, tip, renderer, client, onCenter }) {
-    Object.assign(this, { card, tip, renderer, client, onCenter });
+    Object.assign(this, { tip, renderer, client, onCenter });
     this.lastAsk = 0;
     this.info = null;
-    card.querySelector("[data-action=close]").addEventListener("click", () => this.select(-1));
-    card.querySelector("[data-action=center]").addEventListener("click", () => {
-      if (this.info) this.onCenter(this.info.x, this.info.y);
+    this.panel = createInspector(card, {
+      noun: "robot",
+      onClose: () => this.select(-1),
+      onCenter: () => { if (this.info) this.onCenter(this.info.x, this.info.y); },
     });
+    this.card = card;
     client.on("robot", ({ id, info }) => {
       if (id === this.renderer.selected) { this.info = info; this.render(); }
     });
@@ -31,17 +57,14 @@ export class Inspector {
     const i = this.renderer.pick(sx, sy);
     if (i !== this.renderer.hovered) { this.renderer.hovered = i; this.renderer.requestDraw(); }
     const f = this.renderer.frame;
-    if (i < 0 || !f) { this.tip.hidden = true; this.renderer.canvas.style.cursor = ""; return; }
+    if (i < 0 || !f) { this.tip.hide(); this.renderer.canvas.style.cursor = ""; return; }
     const s = stateLabel(f, i);
-    this.tip.innerHTML = `<span class="chip"><span class="dot" style="background:${s.fill}"></span>Robot ${i} · ${s.label}</span>`;
-    this.tip.style.left = `${clientX + 14}px`;
-    this.tip.style.top = `${clientY + 14}px`;
-    this.tip.hidden = false;
+    this.tip.show(`<span class="chip">${s.dot}Robot ${i} · ${s.label}</span>`, clientX, clientY);
     this.renderer.canvas.style.cursor = "pointer";
   }
 
   leave() {
-    this.tip.hidden = true;
+    this.tip.hide();
     if (this.renderer.hovered !== -1) { this.renderer.hovered = -1; this.renderer.requestDraw(); }
   }
 
@@ -49,7 +72,7 @@ export class Inspector {
     this.renderer.selected = i;
     this.renderer.requestDraw();
     this.info = null;
-    this.card.hidden = i < 0;
+    this.panel.show(i >= 0);
     if (i >= 0) { this.render(); this.client.inspect(i); }
   }
 
@@ -62,27 +85,112 @@ export class Inspector {
   }
 
   render() {
-    const i = this.renderer.selected, f = this.renderer.frame, info = this.info;
-    const s = f && i < f.flags.length ? stateLabel(f, i) : null;
-    this.card.querySelector("[data-field=title]").textContent = `Robot ${i}`;
-    this.card.querySelector("[data-field=status]").innerHTML = s ? `<span class="chip"><span class="dot" style="background:${s.fill}"></span>${s.label}</span>` : "";
-    const rows = info ? [
-      ["Algorithm", info.algorithm],
+    const i = this.renderer.selected, f = this.renderer.frame, info = this.info, panel = this.panel;
+    const here = f && i >= 0 && i < f.flags.length;
+    const s = here ? stateLabel(f, i) : null;
+    const loading = [["", "Loading…"]];
+    // 1. Identity.
+    panel.title(`Robot ${i}`, s ? `<span class="chip">${s.dot}${s.label}</span>` : "");
+    panel.rows("identity", info ? [["Algorithm", info.algorithm], ...(info.task ? [["Task", info.task]] : [])] : loading);
+    // 2. Position.
+    panel.rows("position", info ? [["Position", point([info.x, info.y])], ["Travelled", fmt(info.travelled, 2)]] : loading);
+    // 3. Local view: who it perceives now, counted from the frame on screen, and drawn in its own axes.
+    const V = this.renderer.options.visibility ?? null;
+    const view = here ? localView(f, i, V) : null;
+    panel.rows("view", view ? [
+      ["Sees", view.others === 0 ? "no other robot" : V == null ? `all ${view.others.toLocaleString()} others` : `${view.seen.length.toLocaleString()} of ${view.others.toLocaleString()} others`],
+      ["Visibility", V == null ? "unlimited" : `radius ${fmtDistance(V)}`],
+      ["Nearest", view.nearest == null ? "—" : fmt(view.nearest, 2)],
+    ] : loading);
+    if (view) this.drawView(f, i, view, V, info);
+    // 4. Memory, light and state.
+    panel.rows("memory", info ? [
       ["Phase", info.state + (info.frozen ? " · frozen" : "") + (info.terminated ? " · terminated" : "")],
-      ["Position", point([info.x, info.y])],
+      ["Memory", "none (oblivious)"],
+      ["Light", info.light ?? "—"],
+      ["Fault", FAULTS[info.fault] ?? info.fault],
+    ] : loading);
+    // 5. Next move (drawn on the canvas as the dashed line to the target).
+    panel.rows("next", info ? [
       ["Target", point(info.target)],
       ["To target", info.target ? fmt(Math.hypot(info.target[0] - info.x, info.target[1] - info.y), 3) : "—"],
       ["Speed", fmt(info.speed, 2)],
-      ["Travelled", fmt(info.travelled, 2)],
-      ["Fault", FAULTS[info.fault] ?? info.fault],
-      ["Light", info.light ?? "—"],
-      ...(info.task ? [["Task", info.task]] : []),
       ...(info.circle ? [["Circle", `(${fmt(info.circle[0], 1)}, ${fmt(info.circle[1], 1)}) r ${fmt(info.circle[2], 1)}`]] : []),
-    ] : [["", "Loading…"]];
-    this.card.querySelector("dl").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
-    // The algorithm's own account of this robot's next Compute.
-    const why = this.card.querySelector("[data-field=why]");
-    why.hidden = !info?.why;
-    if (info?.why) why.innerHTML = `<span class="why-head">If it looked now</span>${info.why}`;
+    ] : loading);
+    // 6. Why: the algorithm's own account of this robot's next Compute, in the core's words.
+    const many = f && f.flags.length > EXPLAIN_LIMIT;
+    panel.why(info?.why ?? null, "If it looked now", !info ? "Loading…"
+      : many ? `Not worked out for swarms of more than ${EXPLAIN_LIMIT.toLocaleString()} robots.`
+        : "This algorithm gives no account of its choice.");
+  }
+
+  /** The local view: the robots it sees around it (itself in the middle), its visibility disc, and the way
+   *  to its target. Drawn in its own axes when the page knows them: under the global axes they are the
+   *  world's, and with a compass its north (the north it reads) points up. */
+  drawView(f, i, view, V, info) {
+    const canvas = this.panel.inset, theme = this.renderer.theme;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const xy = f.xy, x0 = xy[2 * i], y0 = xy[2 * i + 1];
+    const axes = this.renderer.options.frames ?? "global";
+    const a = axes === "compass" && f.compass?.length === f.flags.length ? f.compass[i] : null; // its north, turned from true north
+    const cos = a == null ? 1 : Math.cos(a), sin = a == null ? 0 : Math.sin(a);
+    // A world offset in its own axes: east (cos a, sin a), north (−sin a, cos a).
+    const own = (dx, dy) => [dx * cos + dy * sin, -dx * sin + dy * cos];
+    const pad = 9, cx = w / 2, cy = h / 2;
+    // Scale: the visibility disc fills the height when there is one; otherwise everything seen fits the box.
+    let k;
+    if (V != null) k = (h / 2 - pad) / V;
+    else {
+      let ex = 0, ey = 0;
+      for (const j of view.seen) { const [px, py] = own(xy[2 * j] - x0, xy[2 * j + 1] - y0); ex = Math.max(ex, Math.abs(px)); ey = Math.max(ey, Math.abs(py)); }
+      k = Math.min((w / 2 - pad) / (ex || 1), (h / 2 - pad) / (ey || 1));
+    }
+    const SX = (px) => cx + px * k, SY = (py) => cy - py * k;
+
+    // Its axes, faint, with its north marked; under a compass, a tick for the true north too.
+    ctx.strokeStyle = theme.compassRing; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, cy + 0.5); ctx.lineTo(w, cy + 0.5); ctx.moveTo(cx + 0.5, 0); ctx.lineTo(cx + 0.5, h); ctx.stroke();
+    if (V != null) {
+      ctx.fillStyle = theme.viewDisc; ctx.strokeStyle = theme.view;
+      ctx.beginPath(); ctx.arc(cx, cy, V * k, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    }
+    if (a != null) {
+      const R = h / 2 - 3; // true north, seen from its axes, is turned back by a
+      ctx.strokeStyle = theme.compassTick; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx + (R - 6) * Math.sin(a), cy - (R - 6) * Math.cos(a)); ctx.lineTo(cx + R * Math.sin(a), cy - R * Math.cos(a)); ctx.stroke();
+    }
+    // The way to its target.
+    if (info?.target) {
+      const [tx, ty] = own(info.target[0] - (f.originX + x0), info.target[1] - (f.originY + y0));
+      ctx.save();
+      ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(SX(tx), SY(ty)); ctx.stroke();
+      ctx.restore();
+    }
+    // The robots it sees, in their state colours (a sample of them in a very large swarm).
+    const step = Math.max(1, Math.ceil(view.seen.length / INSET_DOTS));
+    const r = view.seen.length > 400 ? 1.5 : 2.5;
+    for (let q = 0; q < view.seen.length; q += step) {
+      const j = view.seen[q];
+      const [px, py] = own(xy[2 * j] - x0, xy[2 * j + 1] - y0);
+      ctx.fillStyle = COLORS[colorIndex(f.flags[j], f.fault[j], f.task[j])].fill;
+      ctx.beginPath(); ctx.arc(SX(px), SY(py), r, 0, 2 * Math.PI); ctx.fill();
+    }
+    // Itself, in the middle.
+    ctx.fillStyle = COLORS[colorIndex(f.flags[i], f.fault[i], f.task[i])].fill;
+    ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, 6, 0, 2 * Math.PI); ctx.stroke();
+
+    this.panel.caption(a != null ? "In its own axes: the north it reads is up; the tick is true north."
+      : axes === "global" ? "In its own axes, which are the global ones: north is up."
+        : "Around the robot, in the world's axes: its own are turned anew at each look.");
   }
 }

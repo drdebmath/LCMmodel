@@ -47,7 +47,7 @@ body.docs { display: flex; flex-direction: column; }
   background: var(--accent); color: var(--accent-text); text-decoration: none; box-shadow: var(--shadow); }
 .sim-card:hover { filter: brightness(1.08); }
 .sim-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.sim-card-icon { flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.2); }
+.sim-card-icon { flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--gloss); }
 .sim-card-title { display: block; font-weight: 650; }
 .sim-card-sub { display: block; font-size: 12px; opacity: 0.85; margin-top: 1px; }
 
@@ -224,7 +224,7 @@ svg text { font-family: var(--font); fill: var(--text); }
   .stage-hint { display: none; }
 
   .docs-detail { flex: 0 0 auto; height: 46dvh; max-height: 46dvh; overflow-y: auto; padding: 14px 16px 24px;
-    border-left: 0; border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.14); }
+    border-left: 0; border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px var(--shade-soft); }
   body:not(.has-detail) .docs-detail { display: none; }
   .docs-detail h2 { margin-top: 10px; }
   .code { max-height: none; }

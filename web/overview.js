@@ -67,7 +67,7 @@ export class Overview {
 
     // Where the robots started (ghosts), then where they are now.
     if (this.start) {
-      ctx.fillStyle = "rgba(120,130,150,0.55)";
+      ctx.fillStyle = theme.ghost;
       const p = this.start;
       for (let i = 0; i < p.length; i += 2) ctx.fillRect(mx(p[i]) - 1, my(p[i + 1]) - 1, 2, 2);
     }
@@ -87,7 +87,7 @@ export class Overview {
     const tiny = rw < 7 || rh < 7;
     const cx = (rx0 + rx1) / 2, cy = (ry0 + ry1) / 2;
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = "rgba(255,150,0,0.95)"; ctx.fillStyle = "rgba(255,150,0,0.14)";
+    ctx.strokeStyle = theme.viewport; ctx.fillStyle = theme.viewportFill;
     if (!tiny) {
       ctx.fillRect(rx0, ry0, rw, rh);
       ctx.strokeRect(Math.round(rx0) + 0.5, Math.round(ry0) + 0.5, Math.round(rw), Math.round(rh));
@@ -95,7 +95,7 @@ export class Overview {
       ctx.beginPath(); ctx.arc(cx, cy, 6, 0, 2 * Math.PI); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(cx - 11, cy); ctx.lineTo(cx - 6, cy); ctx.moveTo(cx + 6, cy); ctx.lineTo(cx + 11, cy);
       ctx.moveTo(cx, cy - 11); ctx.lineTo(cx, cy - 6); ctx.moveTo(cx, cy + 6); ctx.lineTo(cx, cy + 11); ctx.stroke();
-      ctx.fillStyle = "rgba(255,150,0,0.95)"; ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+      ctx.fillStyle = theme.viewport; ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
     }
     ctx.fillStyle = theme.text; ctx.globalAlpha = 0.6; ctx.font = "10px system-ui, sans-serif"; ctx.textBaseline = "top";
     ctx.fillText("Overview", 6, 5);

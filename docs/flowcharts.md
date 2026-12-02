@@ -936,7 +936,7 @@ pub fn fill_frame(
 }
 ```
 
-`draw` — [`web/renderer.js:670`](../web/renderer.js#L670)
+`draw` — [`web/renderer.js:705`](../web/renderer.js#L705)
 
 ```js
 draw(ctx = this.ctx, dpr = this.dpr) {
@@ -1009,7 +1009,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
 
   // Visibility circles (behind everything); the links replace them when they are shown.
   if (V && n <= LOD.visibility && !this.options.links && V * s < HUGE) {
-    ctx.strokeStyle = "rgba(100,110,200,.22)";
+    ctx.strokeStyle = this.theme.viewDisc;
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       if ((flags[i] & 3) === STATE_CRASH || flags[i] & TERMINATED) continue;
@@ -1024,7 +1024,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
   // nearly at the limit is drawn in orange, since it is the one most at risk of breaking.
   if (this.options.links && V && n <= LOD.links) {
     const limit2 = V * V, warn2 = (0.9 * V) * (0.9 * V);
-    for (const [style, lo, hi] of [["rgba(90,100,170,.38)", 0, warn2], ["rgba(235,120,40,.8)", warn2, limit2]]) {
+    for (const [style, lo, hi] of [[this.theme.view, 0, warn2], [this.theme.viewLimit, warn2, limit2]]) {
       ctx.strokeStyle = style;
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
@@ -1043,7 +1043,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
   // Circles the robots computed (SEC and friends).
   if (n <= LOD.circles) {
     // With a robot selected, everyone else's circle fades so its own stands out.
-    ctx.strokeStyle = this.selected >= 0 || this.options.walk ? "rgba(255,150,0,0.16)" : "rgba(255,150,0,0.55)";
+    ctx.strokeStyle = this.selected >= 0 || this.options.walk ? this.theme.circleDim : this.theme.circle;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
@@ -1065,7 +1065,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
       const key = `${xy[2 * i]},${xy[2 * i + 1]}`;
       seen.set(key, (seen.get(key) ?? 0) + 1);
     }
-    ctx.strokeStyle = "rgba(255,120,40,0.95)";
+    ctx.strokeStyle = this.theme.multiplicity;
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (const [key, count] of seen) {
@@ -1170,7 +1170,8 @@ draw(ctx = this.ctx, dpr = this.dpr) {
         if (colorOf[i] === c) ctx.fillRect(snap(X(xy[2 * i]) - r), snap(Y(xy[2 * i + 1]) - r), d, d);
       }
     } else {
-      const sp = this.sprite(COLORS[c].fill, r, dpr, { outline });
+      // A fault's glyph is drawn once the disc is at least 6 px across (smaller, it would only blur it).
+      const sp = this.sprite(COLORS[c].fill, r, dpr, { outline, mark: r >= 3 ? COLORS[c].mark ?? null : null });
       for (let i = 0; i < n; i++) {
         if (colorOf[i] === c) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
       }
@@ -1231,7 +1232,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     else {
       const k = age / HALO_MS, cx = X(0), cy = Y(0);
       ctx.save();
-      ctx.strokeStyle = "#10b981"; ctx.lineWidth = 3;
+      ctx.strokeStyle = this.theme.halo; ctx.lineWidth = 3;
       for (const lag of [0, 0.22]) {
         const kk = Math.max(0, k - lag);
         ctx.globalAlpha = 0.6 * (1 - kk);
@@ -1263,11 +1264,11 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     // The circle this robot worked out stands out; the other robots' circles are faded (above).
     const cr = circle[3 * i + 2];
     if (cr >= 0 && cr * s < HUGE) {
-      ctx.strokeStyle = "rgba(255,150,0,0.95)"; ctx.lineWidth = 2;
+      ctx.strokeStyle = this.theme.circleStrong; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(X(circle[3 * i]), Y(circle[3 * i + 1]), cr * s, 0, 2 * Math.PI); ctx.stroke();
     }
     if (walk.phase === "decide" && n <= 24) {
-      ctx.strokeStyle = "rgba(110,120,190,.55)"; ctx.lineWidth = 1.3; ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = this.theme.viewDecide; ctx.lineWidth = 1.3; ctx.setLineDash([3, 4]);
       ctx.beginPath();
       for (let j = 0; j < n; j++) {
         if (j === i || (flags[j] & 3) === STATE_CRASH) continue;
@@ -1303,7 +1304,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     const hover = measure.hover && measure.hover.robot !== undefined ? this.measurePoint(measure.hover) : null;
     const info = this.measureInfo();
     ctx.save();
-    const color = "#c026d3";
+    const color = this.theme.measure;
     const ring = (p) => { ctx.beginPath(); ctx.arc(WX(p.x), WY(p.y), Math.max(r, 2) + 5, 0, 2 * Math.PI); ctx.stroke(); };
     if (hover && !measure.b) { ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.6; ring(hover); ctx.globalAlpha = 1; }
     if (info) {
@@ -1352,16 +1353,16 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     ctx.font = "600 9px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (let i = 0; i < n; i++) {
       const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), a = compass[i];
-      ctx.strokeStyle = "rgba(148,163,184,.35)"; ctx.lineWidth = 1;
+      ctx.strokeStyle = this.theme.compassRing; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(x, y, R, 0, 2 * Math.PI); ctx.stroke();
       if (phi > 0) {
-        ctx.fillStyle = "rgba(239,68,68,.13)";
+        ctx.fillStyle = this.theme.compassWedge;
         ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, R, -Math.PI / 2 - Math.min(phi, Math.PI), -Math.PI / 2 + Math.min(phi, Math.PI)); ctx.closePath(); ctx.fill();
       }
-      ctx.strokeStyle = "rgba(148,163,184,.8)"; ctx.lineWidth = 1;
+      ctx.strokeStyle = this.theme.compassTick; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, y - R + 5); ctx.lineTo(x, y - R - 3); ctx.stroke();
       const tx = x - R * Math.sin(a), ty = y - R * Math.cos(a);
-      ctx.strokeStyle = "rgba(239,68,68,.95)"; ctx.fillStyle = "rgba(239,68,68,.95)"; ctx.lineWidth = 2;
+      ctx.strokeStyle = this.theme.compassNeedle; ctx.fillStyle = this.theme.compassNeedle; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x - (Math.max(r, 2) + 2) * Math.sin(a), y - (Math.max(r, 2) + 2) * Math.cos(a)); ctx.lineTo(tx, ty); ctx.stroke();
       ctx.beginPath(); ctx.arc(tx, ty, 2.5, 0, 2 * Math.PI); ctx.fill();
       ctx.fillText("N", x - (R + 9) * Math.sin(a), y - (R + 9) * Math.cos(a));
@@ -1369,7 +1370,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     ctx.restore();
   } else if (compass && compass.length === n && n <= 300) {
     ctx.save();
-    ctx.strokeStyle = "rgba(220,60,60,.85)"; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = this.theme.compassNeedleDim; ctx.lineWidth = 1.5;
     ctx.beginPath();
     const len = Math.max(r, 2) + 9;
     for (let i = 0; i < n; i++) {
@@ -1392,7 +1393,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
   // Playing the adversary: the robots chosen, where the chosen one would go, and where a click would stop it.
   const adv = this.options.adversary;
   if (adv) {
-    const color = "#e11d48";
+    const color = this.theme.adversary;
     ctx.save();
     ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 3;
     for (const i of adv.chosen) {
@@ -1443,7 +1444,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     for (let j = 0; j < n; j++) {
       const label = `R${j}`, lx = X(xy[2 * j]) + Math.max(r, 2) + 5, ly = Y(xy[2 * j + 1]) - Math.max(r, 2) - 5;
       ctx.lineWidth = 4; ctx.strokeStyle = this.theme.bg; ctx.strokeText(label, lx, ly);
-      ctx.fillStyle = adv?.chosen.includes(j) ? "#e11d48" : this.theme.text; ctx.fillText(label, lx, ly);
+      ctx.fillStyle = adv?.chosen.includes(j) ? this.theme.adversary : this.theme.text; ctx.fillText(label, lx, ly);
     }
     ctx.restore();
   }
@@ -1463,7 +1464,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
         // Go-To-Center: the destination must stay inside the disc of radius V/2 around the
         // midpoint with every robot it sees; where the discs overlap is the allowed region.
         const xi = xy[2 * i], yi = xy[2 * i + 1];
-        ctx.strokeStyle = "rgba(40,160,110,.8)"; ctx.fillStyle = "rgba(40,160,110,.06)"; ctx.lineWidth = 1;
+        ctx.strokeStyle = this.theme.allowed; ctx.fillStyle = this.theme.allowedFill; ctx.lineWidth = 1;
         for (let j = 0; j < n; j++) {
           if (j === i || (flags[j] & 3) === STATE_CRASH) continue;
           const dx = xy[2 * j] - xi, dy = xy[2 * j + 1] - yi;
@@ -1475,7 +1476,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
       }
       const cr = circle[3 * i + 2];
       if (cr >= 0 && cr * s < HUGE) {
-        ctx.strokeStyle = "rgba(255,150,0,0.9)"; ctx.lineWidth = 1.5;
+        ctx.strokeStyle = this.theme.circleStrong; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(X(circle[3 * i]), Y(circle[3 * i + 1]), cr * s, 0, 2 * Math.PI); ctx.stroke();
         ctx.strokeStyle = this.theme.accent;
       }

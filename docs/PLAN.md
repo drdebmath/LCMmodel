@@ -21,6 +21,7 @@ Tracked as MCP `sim_tasks` (`simulator="lcm"`):
 
 ## Shared Visual Kit (`web/kit/`, Fable Tasks K1–K9)
 `LCMmodel` is the visual benchmark for all five simulators. Extract and maintain `web/kit/` here:
+**Status (2 Dec 2026):** K1–K8 are done (hub sim_tasks S#38–S#45): the kit is `web/kit/` at version 1.0.0, documented in `web/kit/README.md` and checked by `scripts/kit-check.mjs` and `scripts/tokens-check.mjs` in CI. K9 (new plane axes) is open.
 - **K1–K2:** Split `web/kit/tokens.css` & `web/kit/chrome.css`; migrate `web/renderer.js` to semantic CSS tokens (`--s-*`, `--f-*`, `--light-*`) + `scripts/tokens-check.mjs`.
 - **K3–K6:** Extract generic `web/kit/settings-kit.js`, axis-ordered groups in `web/settings.js`, `web/kit/shell.js` + `icons.js`, and `web/kit/link-kit.js` (`mm:*` `postMessage` API).
 - **K7–K9:** Add `web/kit/kit.json` + `scripts/kit-check.mjs` in CI; align `#inspector` + "why" block; render new plane axes (fat discs, opaque shadow wedges, defected hollow discs, FSTA/FCOM rings, round captions).

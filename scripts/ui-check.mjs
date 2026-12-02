@@ -4,6 +4,7 @@
 //   node scripts/ui-check.mjs [screenshot-dir]
 //
 // Exits 1 if any check fails (see scripts/lib/browser.mjs for requirements).
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openBrowser } from "./lib/browser.mjs";
@@ -87,6 +88,30 @@ await until("!document.getElementById('inspector').hidden && /Gathering/.test(do
 const card = await js("document.getElementById('inspector').innerText");
 check("clicking a robot opens the inspector with its details", card.includes(`Robot ${target.i}`) && /Position/.test(card) && /Gathering/.test(card), card.replace(/\n+/g, " | "));
 check("the selected robot is highlighted", (await js("lcm.renderer.selected")) === target.i);
+// The card's row contract (kit/shell.js): six groups in a fixed order, the same in every simulator.
+await until("/Position/.test(document.getElementById('inspector').textContent) && !/Loading/.test(document.getElementById('inspector').textContent)", 3000);
+const groups = await js(`(() => { const card = document.getElementById("inspector"), g = (k) => card.querySelector('[data-group="' + k + '"]');
+  const labels = (k) => [...g(k).querySelectorAll("dt")].map((d) => d.textContent);
+  const c = card.querySelector(".insp-inset"), px = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  let drawn = 0; for (let i = 3; i < px.length; i += 4) if (px[i]) drawn++;
+  const f = lcm.renderer.frame;
+  return { order: [...card.querySelectorAll("[data-group]")].map((e) => e.dataset.group),
+    heads: [...card.querySelectorAll(".insp-group-head > span:first-child")].map((e) => e.textContent),
+    title: g("identity").querySelector("[data-field=title]").textContent, chip: !!g("identity").querySelector(".chip .dot"),
+    identity: labels("identity"), position: labels("position"), center: !!g("position").querySelector("[data-action=center]"),
+    view: labels("view"), sees: g("view").querySelector("dd").textContent, robots: f.flags.length, drawn, caption: g("view").querySelector(".insp-inset-caption").textContent,
+    memory: labels("memory"), next: labels("next"), why: g("why").querySelector(".why").textContent.trim(), fits: card.scrollWidth <= card.clientWidth }; })()`);
+check("the inspector has its six row groups in the fixed order: identity, position, local view, memory, next move, why",
+  JSON.stringify(groups.order) === JSON.stringify(["identity", "position", "view", "memory", "next", "why"])
+  && JSON.stringify(groups.heads) === JSON.stringify(["Position", "Local view", "Memory, light and state", "Next move", "Why"]), JSON.stringify([groups.order, groups.heads]));
+check("inspector, identity and position: the robot's number, its state chip with the colour dot, the algorithm; its coordinates and the Center button",
+  groups.title === `Robot ${target.i}` && groups.chip && groups.identity.includes("Algorithm") && groups.position.includes("Position") && groups.center, JSON.stringify(groups));
+check("inspector, local view: says how many robots it sees, and draws them around it with a caption naming the axes",
+  groups.view.join() === "Sees,Visibility,Nearest" && groups.sees === `all ${(groups.robots - 1).toLocaleString()} others` && groups.drawn > 50 && /axes/.test(groups.caption),
+  JSON.stringify({ view: groups.view, sees: groups.sees, drawn: groups.drawn, caption: groups.caption }));
+check("inspector, memory and next move: phase, memory, light and fault; target and distance to it",
+  groups.memory.join() === "Phase,Memory,Light,Fault" && ["Target", "To target", "Speed"].every((k) => groups.next.includes(k)) && groups.fits, JSON.stringify([groups.memory, groups.next, groups.fits]));
+check("inspector, why: the core's own account of the robot's next move (Gathering)", /^If it looked now/.test(groups.why) && groups.why.length > 40, groups.why.slice(0, 160));
 await shot("2-inspector-light");
 await key("Escape", "Escape", 27);
 check("Esc closes the inspector", await until("document.getElementById('inspector').hidden", 1000));
@@ -122,7 +147,15 @@ check("opens in an open world: free cloud, no box, no world size", startDefaults
 const onScreen = (await js(`(() => { const r = lcm.renderer, f = r.frame; let out = 0;
   for (let i = 0; i < f.flags.length; i++) { const [x, y] = r.toScreen(f.x(i), f.y(i)); if (x < 0 || y < 0 || x > r.width || y > r.height) out++; } return out; })()`));
 check("the view fits the whole cloud", onScreen === 0, `${onScreen} robots off screen`);
-const visibleStart = () => js(`[...document.querySelectorAll('[data-group="start"] .field')].filter((f) => f.offsetParent && !f.closest('.more-body')).map((f) => f.dataset.key)`);
+// The "Start & seed" group (the survey's start axis) opens with the robot count and the seed; the fields
+// that describe the start's shape follow, and are what the checks below look at.
+const startFields = () => js(`[...document.querySelectorAll('[data-group="start"] .field')].filter((f) => f.offsetParent && !f.closest('.more-body')).map((f) => f.dataset.key)`);
+const visibleStart = async () => (await startFields()).filter((k) => k !== "num_of_robots" && k !== "random_seed");
+check("the Start & seed group opens with the robot count and the seed", JSON.stringify((await startFields()).slice(0, 2)) === JSON.stringify(["num_of_robots", "random_seed"]));
+const groupIds = await js("[...document.querySelectorAll('#settings_body .tab-pane .group')].map((g) => g.dataset.group)");
+check("the settings groups are the Mobility Matters axes, in order", JSON.stringify(groupIds) === JSON.stringify(["start", "movement", "frames", "visibility", "memory", "faults", "scheduler"]), groupIds.join(", "));
+check("an axis the simulator does not vary is shown as a fixed row", await js(`(() => { const f = document.querySelector('[data-group="memory"] [data-key="memory"]');
+  return Boolean(f) && f.querySelector('.fixed-value').textContent === 'Not modelled here' && /oblivious/.test(f.querySelector('label').title) && !f.querySelector('input, select'); })()`));
 // "More options" always holds the stacked-points setting, and nothing else for a simple start.
 const moreStart = () => js(`[...document.querySelectorAll('[data-more="start"] .field')].filter((f) => f.offsetParent).map((f) => f.dataset.key)`);
 const cloudFields = await visibleStart();
@@ -809,6 +842,78 @@ await sleep(500);
 const kept = await scheduler();
 check("adversary mode: a scheduler the user chose meanwhile is kept when it ends", kept === "ssync", kept);
 await js(`lcm.settings.set('scheduler', 'async')`);
+
+// Inspector, limited sight: the count of robots seen is the count within the radius, and the disc is drawn.
+if ((await js("lcm.state")) === "running") await key(" ", "Space", 32);
+await js(`document.getElementById("algorithm").value = "GoToCenter"; document.getElementById("algorithm").dispatchEvent(new Event("change")); true`);
+await js(`lcm.settings.apply({ pattern: "cloud", num_of_robots: 40, unlimited_visibility: false, visibility_radius: 120, frames: "compass", compass_error: 40 })`);
+await sleep(500);
+await until("lcm.state === 'ready' && lcm.renderer.frame.flags.length === 40", 5000);
+const middle = await js(`(() => { const r = lcm.renderer, f = r.frame; let best = -1, bd = 1e18;
+  for (let i = 0; i < f.flags.length; i++) { const [x, y] = r.toScreen(f.x(i), f.y(i));
+    const d = (x - r.width/2) ** 2 + (y - r.height/2) ** 2; if (d < bd) { bd = d; best = i; } }
+  const [x, y] = r.toScreen(f.x(best), f.y(best)); const b = r.canvas.getBoundingClientRect();
+  return { i: best, x: x + b.left, y: y + b.top, compass: !!f.compass && f.compass.length === 40 }; })()`);
+await clickAt(middle.x, middle.y);
+await until("!document.getElementById('inspector').hidden && !/Loading/.test(document.getElementById('inspector').textContent)", 3000);
+const limitedCard = await js(`(() => { const card = document.getElementById("inspector"), view = card.querySelector('[data-group="view"]');
+  const picked = lcm.renderer.selected, f = lcm.renderer.frame; let seen = 0;
+  for (let j = 0; j < f.flags.length; j++) if (j !== picked && picked >= 0 && Math.hypot(f.xy[2 * j] - f.xy[2 * picked], f.xy[2 * j + 1] - f.xy[2 * picked + 1]) <= 120) seen++;
+  return { picked, seen, rows: [...view.querySelectorAll("dd")].map((d) => d.textContent), caption: view.querySelector(".insp-inset-caption").textContent,
+    why: card.querySelector(".why").textContent.trim() }; })()`);
+check("inspector, limited sight with a compass: 'Sees k of 39 others' counts the robots within the radius; the view is drawn with its north up",
+  limitedCard.picked === middle.i && limitedCard.rows[0] === `${limitedCard.seen} of 39 others` && /radius/.test(limitedCard.rows[1]) && /north it reads is up/.test(limitedCard.caption) && middle.compass,
+  JSON.stringify(limitedCard));
+check("inspector, an algorithm with no account of its own (Go-To-Center): the Why group stays, and says so in plain words",
+  limitedCard.why === "This algorithm gives no account of its choice.", limitedCard.why.slice(0, 200));
+await shot("inspector-limited-compass");
+await key("Escape", "Escape", 27);
+
+// The kit's settings builder knows no simulator: the example schema of web/kit/README.md, built on an empty
+// page with nothing of LCM's on it, draws every kind of setting and reports edits.
+const readme = readFileSync(new URL("../web/kit/README.md", import.meta.url), "utf8");
+const example = readme.match(/<!-- example-schema -->\s*```js\n([\s\S]*?)```\s*<!-- \/example-schema -->/)?.[1] ?? "";
+check("kit README: has its example schema", example.includes("const schema ="), `${example.length} characters`);
+await send("Page.navigate", { url: `${base}/__blank` });
+await until("document.readyState === 'complete' && document.title === 'blank'", 10000);
+const built = await js(`(async () => {
+  for (const href of ["web/kit/tokens.css", "web/kit/chrome.css"]) document.head.insertAdjacentHTML("beforeend", '<link rel="stylesheet" href="' + href + '">');
+  document.body.innerHTML = '<section id="settings" class="panel" style="position:static;width:300px"><div id="settings_body"></div></section>';
+  const { buildSettings, readConfig, defaults } = await import("./web/kit/settings-kit.js");
+  ${example}
+  const root = document.getElementById("settings_body"), edits = [];
+  const s = buildSettings(root, schema, (key) => edits.push(key), { storage: "example" });
+  const shown = (key) => { const f = s.fields[key]; return !!f && !f.hidden && getComputedStyle(f).display !== "none" && f.getClientRects().length > 0; };
+  const control = (key) => root.querySelector("#set-" + key);
+  const before = { tabs: [...root.querySelectorAll(".tab")].map((t) => t.textContent.trim()), groups: [...root.querySelectorAll("details.group")].map((d) => d.dataset.group),
+    kinds: { range: control("agents").type, log: control("nodes").type, select: control("shape").tagName, number: control("seed").type, line: control("label").type,
+      switch: control("rigid").type, fixed: control("memory").textContent, text: !!root.querySelector("#set-script-edit") },
+    summary: root.querySelector("#start-summary").textContent, seedShown: shown("seed"), deltaOff: control("delta").disabled, note: s.fields.rigid.querySelector(".note").textContent,
+    config: readConfig(schema, s.values), same: JSON.stringify(s.values) === JSON.stringify(defaults(schema)) };
+  s.set("shape", "tree"); s.set("rigid", false); s.set("agents", 12);
+  control("nodes").value = 500; control("nodes").dispatchEvent(new Event("input", { bubbles: true }));
+  const seedShown = shown("seed"); // (on the Setup tab, which is the one open)
+  s.selectTab("model"); s.set("scheduler", "ssync");
+  const after = { seedShown, deltaOff: control("delta").disabled, note: s.fields.rigid.querySelector(".note").textContent,
+    summary: root.querySelector("#start-summary").textContent, nodes: s.values.nodes, scriptShown: shown("script"),
+    scriptSummary: root.querySelector("#set-script-summary").textContent, dialog: !!document.getElementById("script_editor"), edits };
+  s.reset();
+  return { before, after, reset: JSON.stringify(s.values) === JSON.stringify(defaults(schema)) };
+})()`);
+check("kit: the README's example schema renders (two tabs, four groups, all eight kinds of setting) with nothing of LCM's on the page",
+  JSON.stringify(built.before.tabs) === JSON.stringify(["Setup", "Model"]) && JSON.stringify(built.before.groups) === JSON.stringify(["start", "movement", "memory", "scheduler"])
+  && built.before.kinds.range === "range" && built.before.kinds.log === "range" && built.before.kinds.select === "SELECT" && built.before.kinds.number === "number"
+  && built.before.kinds.line === "text" && built.before.kinds.switch === "checkbox" && built.before.kinds.fixed === "Not modelled here" && built.before.kinds.text && built.before.same,
+  JSON.stringify(built.before));
+check("kit, example schema: showIf, enabledBy, notes and the group's summary follow the values; local and fixed settings stay out of the config",
+  !built.before.seedShown && built.after.seedShown && built.before.deltaOff && !built.after.deltaOff && built.before.note !== built.after.note
+  && built.before.summary === "8 agents on a ring of 64 nodes." && /^12 agents on a tree of \d+ nodes\.$/.test(built.after.summary) && built.after.nodes > 64
+  && built.after.scriptShown && /1 rounds/.test(built.after.scriptSummary) && built.after.dialog
+  && !("label" in built.before.config) && !("memory" in built.before.config) && built.before.config.agents === 8,
+  JSON.stringify({ before: { ...built.before, kinds: undefined }, after: built.after }));
+check("kit, example schema: every edit is reported by its key, and reset puts the defaults back",
+  ["shape", "rigid", "agents", "nodes", "scheduler"].every((k) => built.after.edits.includes(k)) && built.reset, JSON.stringify(built.after.edits));
+await shot("kit-example-schema");
 
 check("no errors in the console", consoleErrors.length === 0, consoleErrors.join(" / "));
 

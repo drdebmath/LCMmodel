@@ -78,9 +78,16 @@ jobs:
 
       - name: Flowcharts match the code
         run: bash scripts/ci-check.sh "Flowcharts match the code" node scripts/gen-flowcharts.mjs --check
+      # The shared visual kit (web/kit/, copied into the other simulators): its files match their manifest.
+      - name: Visual kit matches its manifest
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci-check.sh "Visual kit (web/kit/kit.json)" node scripts/kit-check.mjs
 
       # Each browser check runs even if an earlier one failed, so one run
       # reports every problem at once.
+      - name: Every colour is a design token (sources, then the page in headless Chrome)
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci-check.sh "Design tokens" node scripts/tokens-check.mjs "$RUNNER_TEMP/shots/tokens"
       - name: Flowchart page (headless Chrome)
         if: ${{ !cancelled() }}
         run: bash scripts/ci-check.sh "Flowchart page" node scripts/docs-check.mjs "$RUNNER_TEMP/shots/docs"

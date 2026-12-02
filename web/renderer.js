@@ -14,6 +14,8 @@
  * animation frame however many frames, zooms or hovers arrive.
  */
 
+import { readTokens } from "./kit/shell.js";
+
 const SUPERSCRIPT = { "-": "⁻", 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹" };
 /** The gap between neighbouring doubles near `m` (a size): what positions that big cannot be told apart below. */
 export function ulpOf(m) {
@@ -29,18 +31,20 @@ export function fmtDistance(v) {
   return `${m}×10${[...String(Number(e))].map((c) => SUPERSCRIPT[c]).join("")}`;
 }
 
-// Colours by robot state, fault and task.
+// Colours by robot state, fault and task. Each names a semantic token of web/kit/tokens.css; `fill` is
+// that token's value in the theme on screen, filled in by readPalette(). A fault is never told by colour
+// alone: `mark` is the glyph it also gets (a cross through the disc, a second outline).
 export const COLORS = [
-  { key: "active", label: "Active", fill: "#3b82f6" },
-  { key: "move", label: "Moving", fill: "#10b981" },
-  { key: "frozen", label: "Frozen", fill: "#f59e0b" },
-  { key: "terminated", label: "Terminated", fill: "#94a3b8" },
-  { key: "crash", label: "Crashed", fill: "#475569" },
-  { key: "byzantine", label: "Byzantine", fill: "#e11d48" },
-  { key: "omission", label: "Omission fault", fill: "#06b6d4" },
-  { key: "delay", label: "Delay fault", fill: "#8b5cf6" },
-  { key: "task-red", label: "SEC task", fill: "#ef4444" },
-  { key: "task-blue", label: "Gathering task", fill: "#2563eb" },
+  { key: "active", label: "Active", token: "--s-idle", fill: "" },
+  { key: "move", label: "Moving", token: "--s-moving", fill: "" },
+  { key: "frozen", label: "Frozen", token: "--s-held", fill: "" },
+  { key: "terminated", label: "Terminated", token: "--s-done", fill: "" },
+  { key: "crash", label: "Crashed", token: "--f-crash", fill: "", mark: "cross" },
+  { key: "byzantine", label: "Byzantine", token: "--f-byzantine", fill: "", mark: "double" },
+  { key: "omission", label: "Omission fault", token: "--f-omission", fill: "" },
+  { key: "delay", label: "Delay fault", token: "--f-delay", fill: "" },
+  { key: "task-red", label: "SEC task", token: "--m-task-red", fill: "" },
+  { key: "task-blue", label: "Gathering task", token: "--m-task-blue", fill: "" },
 ];
 // Motion trails and decision pulses are drawn up to these swarm sizes (they cost a path per robot).
 const TRAIL_MAX = 1500, TRAIL_LEN = 28, PULSE_MAX = 200, PULSE_MS = 650, HALO_MS = 1800;
@@ -48,12 +52,40 @@ const TRAIL_MAX = 1500, TRAIL_LEN = 28, PULSE_MAX = 200, PULSE_MS = 650, HALO_MS
 const GLIDE_MAX = 4000;
 const C = Object.fromEntries(COLORS.map((c, i) => [c.key, i]));
 // Pattern Formation overlay (shown in the legend while it is drawn).
-export const PATTERN_COLORS = {
-  line: "#b8860b",     // dark yellow: the pattern, its points joined in order
-  reached: "#ffd400",  // bright yellow halo: a robot sitting on a pattern point
-  omitted: "#ec4899",  // pink: robots the pattern leaves out (more robots than points), and their parking spots
+const PATTERN_TOKENS = {
+  line: "--m-pattern-line",       // dark yellow: the pattern, its points joined in order
+  reached: "--m-pattern-reached", // bright yellow halo: a robot sitting on a pattern point
+  omitted: "--m-pattern-omitted", // pink: robots the pattern leaves out (more robots than points), and their parking spots
 };
-export const LIGHTS = [null, "#3b82f6", "#ef4444", "#22c55e"];
+export const PATTERN_COLORS = { line: "", reached: "", omitted: "" };
+// Luminous-robot lights: light k is drawn as a ring in --light-k (0: no light).
+export const LIGHTS = [null, "", "", ""];
+// Everything else the canvas draws, by what it means.
+const MARK_TOKENS = {
+  bg: "--canvas", bounds: "--bounds", accent: "--accent", text: "--text", outline: "--c-outline", grid: "--c-grid",
+  viewDisc: "--m-view-disc", view: "--m-view", viewLimit: "--m-view-limit", viewDecide: "--m-view-decide",
+  circle: "--m-circle", circleDim: "--m-circle-dim", circleStrong: "--m-circle-strong",
+  multiplicity: "--m-multiplicity", measure: "--m-measure", adversary: "--m-adversary", halo: "--m-halo",
+  allowed: "--m-allowed", allowedFill: "--m-allowed-fill",
+  compassRing: "--m-compass-ring", compassTick: "--m-compass-tick", compassWedge: "--m-compass-wedge",
+  compassNeedle: "--m-compass-needle", compassNeedleDim: "--m-compass-needle-dim",
+  viewport: "--m-viewport", viewportFill: "--m-viewport-fill", ghost: "--m-ghost",
+};
+
+/** Reads the state, pattern and light colours of the theme on screen into COLORS, PATTERN_COLORS and LIGHTS
+ *  (the legend, the inspector and the tooltip share them), and returns the marks' colours. */
+export function readPalette() {
+  const fills = readTokens(Object.fromEntries(COLORS.map((c) => [c.key, c.token])));
+  for (const c of COLORS) c.fill = fills[c.key];
+  Object.assign(PATTERN_COLORS, readTokens(PATTERN_TOKENS));
+  for (let l = 1; l < LIGHTS.length; l++) LIGHTS[l] = readTokens({ v: `--light-${l}` }).v;
+  return readTokens(MARK_TOKENS);
+}
+
+/** The legend's (and a chip's) colour dot for COLORS entry `c`, with the same fault mark as on the canvas. */
+export function dotHtml(c) {
+  return `<span class="dot${c.mark ? ` dot-${c.key}` : ""}" style="background:var(${c.token})"></span>`;
+}
 
 // Level of detail: draw these only up to this many robots.
 export const LOD = { outlines: 2000, targets: 2000, visibility: 1000, circles: 1000, links: 400 };
@@ -130,16 +162,9 @@ export class Renderer {
     this.resize();
   }
 
+  /** Re-reads every colour from the design tokens; the page calls it after a theme change. */
   readTheme() {
-    const css = getComputedStyle(document.documentElement);
-    this.theme = {
-      bg: css.getPropertyValue("--canvas").trim() || "#f5f6f8",
-      bounds: css.getPropertyValue("--bounds").trim() || "rgba(0,0,0,.15)",
-      accent: css.getPropertyValue("--accent").trim() || "#2f5bea",
-      text: css.getPropertyValue("--text").trim() || "#111",
-      outline: document.documentElement.dataset.resolvedTheme === "dark" ? "rgba(0,0,0,.55)" : "rgba(0,0,0,.7)",
-      grid: document.documentElement.dataset.resolvedTheme === "dark" ? "170,180,210" : "70,80,120",
-    };
+    this.theme = readPalette();
     this.sprites.clear();
     this.requestDraw();
   }
@@ -625,12 +650,13 @@ export class Renderer {
     return { pts, m, slot, reached, omitted: 0 };
   }
 
-  /** A pre-drawn disc (or ring) of radius r CSS px at pixel density dpr. */
-  sprite(fill, r, dpr, { outline = null, ring = 0 } = {}) {
-    const key = `${fill}|${r.toFixed(2)}|${dpr}|${outline}|${ring}`;
+  /** A pre-drawn disc (or ring) of radius r CSS px at pixel density dpr. `mark` adds a fault's glyph to a
+   *  disc: "cross" (crashed: a ✕ through it) or "double" (Byzantine: a second outline around it). */
+  sprite(fill, r, dpr, { outline = null, ring = 0, mark = null } = {}) {
+    const key = `${fill}|${r.toFixed(2)}|${dpr}|${outline}|${ring}|${mark}`;
     let sp = this.sprites.get(key);
     if (sp) return sp;
-    const extent = r + (ring ? ring / 2 : 1) + 1;
+    const extent = r + (ring ? ring / 2 : mark === "double" ? 3.2 : 1) + 1;
     const size = Math.ceil(2 * extent * dpr);
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
@@ -642,6 +668,15 @@ export class Renderer {
     else {
       g.fillStyle = fill; g.fill();
       if (outline) { g.lineWidth = 1; g.strokeStyle = outline; g.stroke(); }
+      const c = size / dpr / 2;
+      if (mark === "cross") {
+        const a = r * 0.5;
+        g.strokeStyle = this.theme.bg; g.lineWidth = Math.max(1.2, r * 0.3); g.lineCap = "round";
+        g.beginPath(); g.moveTo(c - a, c - a); g.lineTo(c + a, c + a); g.moveTo(c + a, c - a); g.lineTo(c - a, c + a); g.stroke();
+      } else if (mark === "double") {
+        g.strokeStyle = fill; g.lineWidth = 1.3;
+        g.beginPath(); g.arc(c, c, r + 2.2, 0, 2 * Math.PI); g.stroke();
+      }
     }
     sp = { canvas, half: size / dpr / 2, size: size / dpr };
     if (this.sprites.size > 256) this.sprites.clear();
@@ -737,7 +772,7 @@ export class Renderer {
 
     // Visibility circles (behind everything); the links replace them when they are shown.
     if (V && n <= LOD.visibility && !this.options.links && V * s < HUGE) {
-      ctx.strokeStyle = "rgba(100,110,200,.22)";
+      ctx.strokeStyle = this.theme.viewDisc;
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
         if ((flags[i] & 3) === STATE_CRASH || flags[i] & TERMINATED) continue;
@@ -752,7 +787,7 @@ export class Renderer {
     // nearly at the limit is drawn in orange, since it is the one most at risk of breaking.
     if (this.options.links && V && n <= LOD.links) {
       const limit2 = V * V, warn2 = (0.9 * V) * (0.9 * V);
-      for (const [style, lo, hi] of [["rgba(90,100,170,.38)", 0, warn2], ["rgba(235,120,40,.8)", warn2, limit2]]) {
+      for (const [style, lo, hi] of [[this.theme.view, 0, warn2], [this.theme.viewLimit, warn2, limit2]]) {
         ctx.strokeStyle = style;
         ctx.beginPath();
         for (let i = 0; i < n; i++) {
@@ -771,7 +806,7 @@ export class Renderer {
     // Circles the robots computed (SEC and friends).
     if (n <= LOD.circles) {
       // With a robot selected, everyone else's circle fades so its own stands out.
-      ctx.strokeStyle = this.selected >= 0 || this.options.walk ? "rgba(255,150,0,0.16)" : "rgba(255,150,0,0.55)";
+      ctx.strokeStyle = this.selected >= 0 || this.options.walk ? this.theme.circleDim : this.theme.circle;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
@@ -793,7 +828,7 @@ export class Renderer {
         const key = `${xy[2 * i]},${xy[2 * i + 1]}`;
         seen.set(key, (seen.get(key) ?? 0) + 1);
       }
-      ctx.strokeStyle = "rgba(255,120,40,0.95)";
+      ctx.strokeStyle = this.theme.multiplicity;
       ctx.lineWidth = 2;
       ctx.beginPath();
       for (const [key, count] of seen) {
@@ -898,7 +933,8 @@ export class Renderer {
           if (colorOf[i] === c) ctx.fillRect(snap(X(xy[2 * i]) - r), snap(Y(xy[2 * i + 1]) - r), d, d);
         }
       } else {
-        const sp = this.sprite(COLORS[c].fill, r, dpr, { outline });
+        // A fault's glyph is drawn once the disc is at least 6 px across (smaller, it would only blur it).
+        const sp = this.sprite(COLORS[c].fill, r, dpr, { outline, mark: r >= 3 ? COLORS[c].mark ?? null : null });
         for (let i = 0; i < n; i++) {
           if (colorOf[i] === c) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
         }
@@ -959,7 +995,7 @@ export class Renderer {
       else {
         const k = age / HALO_MS, cx = X(0), cy = Y(0);
         ctx.save();
-        ctx.strokeStyle = "#10b981"; ctx.lineWidth = 3;
+        ctx.strokeStyle = this.theme.halo; ctx.lineWidth = 3;
         for (const lag of [0, 0.22]) {
           const kk = Math.max(0, k - lag);
           ctx.globalAlpha = 0.6 * (1 - kk);
@@ -991,11 +1027,11 @@ export class Renderer {
       // The circle this robot worked out stands out; the other robots' circles are faded (above).
       const cr = circle[3 * i + 2];
       if (cr >= 0 && cr * s < HUGE) {
-        ctx.strokeStyle = "rgba(255,150,0,0.95)"; ctx.lineWidth = 2;
+        ctx.strokeStyle = this.theme.circleStrong; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(X(circle[3 * i]), Y(circle[3 * i + 1]), cr * s, 0, 2 * Math.PI); ctx.stroke();
       }
       if (walk.phase === "decide" && n <= 24) {
-        ctx.strokeStyle = "rgba(110,120,190,.55)"; ctx.lineWidth = 1.3; ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = this.theme.viewDecide; ctx.lineWidth = 1.3; ctx.setLineDash([3, 4]);
         ctx.beginPath();
         for (let j = 0; j < n; j++) {
           if (j === i || (flags[j] & 3) === STATE_CRASH) continue;
@@ -1031,7 +1067,7 @@ export class Renderer {
       const hover = measure.hover && measure.hover.robot !== undefined ? this.measurePoint(measure.hover) : null;
       const info = this.measureInfo();
       ctx.save();
-      const color = "#c026d3";
+      const color = this.theme.measure;
       const ring = (p) => { ctx.beginPath(); ctx.arc(WX(p.x), WY(p.y), Math.max(r, 2) + 5, 0, 2 * Math.PI); ctx.stroke(); };
       if (hover && !measure.b) { ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.6; ring(hover); ctx.globalAlpha = 1; }
       if (info) {
@@ -1080,16 +1116,16 @@ export class Renderer {
       ctx.font = "600 9px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       for (let i = 0; i < n; i++) {
         const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), a = compass[i];
-        ctx.strokeStyle = "rgba(148,163,184,.35)"; ctx.lineWidth = 1;
+        ctx.strokeStyle = this.theme.compassRing; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.arc(x, y, R, 0, 2 * Math.PI); ctx.stroke();
         if (phi > 0) {
-          ctx.fillStyle = "rgba(239,68,68,.13)";
+          ctx.fillStyle = this.theme.compassWedge;
           ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, R, -Math.PI / 2 - Math.min(phi, Math.PI), -Math.PI / 2 + Math.min(phi, Math.PI)); ctx.closePath(); ctx.fill();
         }
-        ctx.strokeStyle = "rgba(148,163,184,.8)"; ctx.lineWidth = 1;
+        ctx.strokeStyle = this.theme.compassTick; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(x, y - R + 5); ctx.lineTo(x, y - R - 3); ctx.stroke();
         const tx = x - R * Math.sin(a), ty = y - R * Math.cos(a);
-        ctx.strokeStyle = "rgba(239,68,68,.95)"; ctx.fillStyle = "rgba(239,68,68,.95)"; ctx.lineWidth = 2;
+        ctx.strokeStyle = this.theme.compassNeedle; ctx.fillStyle = this.theme.compassNeedle; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(x - (Math.max(r, 2) + 2) * Math.sin(a), y - (Math.max(r, 2) + 2) * Math.cos(a)); ctx.lineTo(tx, ty); ctx.stroke();
         ctx.beginPath(); ctx.arc(tx, ty, 2.5, 0, 2 * Math.PI); ctx.fill();
         ctx.fillText("N", x - (R + 9) * Math.sin(a), y - (R + 9) * Math.cos(a));
@@ -1097,7 +1133,7 @@ export class Renderer {
       ctx.restore();
     } else if (compass && compass.length === n && n <= 300) {
       ctx.save();
-      ctx.strokeStyle = "rgba(220,60,60,.85)"; ctx.lineWidth = 1.5;
+      ctx.strokeStyle = this.theme.compassNeedleDim; ctx.lineWidth = 1.5;
       ctx.beginPath();
       const len = Math.max(r, 2) + 9;
       for (let i = 0; i < n; i++) {
@@ -1120,7 +1156,7 @@ export class Renderer {
     // Playing the adversary: the robots chosen, where the chosen one would go, and where a click would stop it.
     const adv = this.options.adversary;
     if (adv) {
-      const color = "#e11d48";
+      const color = this.theme.adversary;
       ctx.save();
       ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 3;
       for (const i of adv.chosen) {
@@ -1171,7 +1207,7 @@ export class Renderer {
       for (let j = 0; j < n; j++) {
         const label = `R${j}`, lx = X(xy[2 * j]) + Math.max(r, 2) + 5, ly = Y(xy[2 * j + 1]) - Math.max(r, 2) - 5;
         ctx.lineWidth = 4; ctx.strokeStyle = this.theme.bg; ctx.strokeText(label, lx, ly);
-        ctx.fillStyle = adv?.chosen.includes(j) ? "#e11d48" : this.theme.text; ctx.fillText(label, lx, ly);
+        ctx.fillStyle = adv?.chosen.includes(j) ? this.theme.adversary : this.theme.text; ctx.fillText(label, lx, ly);
       }
       ctx.restore();
     }
@@ -1191,7 +1227,7 @@ export class Renderer {
           // Go-To-Center: the destination must stay inside the disc of radius V/2 around the
           // midpoint with every robot it sees; where the discs overlap is the allowed region.
           const xi = xy[2 * i], yi = xy[2 * i + 1];
-          ctx.strokeStyle = "rgba(40,160,110,.8)"; ctx.fillStyle = "rgba(40,160,110,.06)"; ctx.lineWidth = 1;
+          ctx.strokeStyle = this.theme.allowed; ctx.fillStyle = this.theme.allowedFill; ctx.lineWidth = 1;
           for (let j = 0; j < n; j++) {
             if (j === i || (flags[j] & 3) === STATE_CRASH) continue;
             const dx = xy[2 * j] - xi, dy = xy[2 * j + 1] - yi;
@@ -1203,7 +1239,7 @@ export class Renderer {
         }
         const cr = circle[3 * i + 2];
         if (cr >= 0 && cr * s < HUGE) {
-          ctx.strokeStyle = "rgba(255,150,0,0.9)"; ctx.lineWidth = 1.5;
+          ctx.strokeStyle = this.theme.circleStrong; ctx.lineWidth = 1.5;
           ctx.beginPath(); ctx.arc(X(circle[3 * i]), Y(circle[3 * i + 1]), cr * s, 0, 2 * Math.PI); ctx.stroke();
           ctx.strokeStyle = this.theme.accent;
         }

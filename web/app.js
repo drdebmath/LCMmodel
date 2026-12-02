@@ -5,8 +5,9 @@
  * Changing a setting while ready rebuilds the run at once, so the canvas
  * previews the new swarm; after the run has started it marks the settings
  * "Reset to apply" instead of throwing the run away. */
-import { renderIcons, icon } from "./icons.js";
-import { COLORS, LOD, PATTERN_COLORS, Renderer, fmtDistance, ulpOf } from "./renderer.js";
+import { renderIcons, icon } from "./kit/icons.js";
+import { createShortcuts, createTheme, createTip, createToast, measurePanels, toggleClean as setClean } from "./kit/shell.js";
+import { COLORS, LOD, Renderer, dotHtml, fmtDistance, ulpOf } from "./renderer.js";
 import { SimClient } from "./client.js";
 import { Inspector } from "./inspector.js";
 import { Overview } from "./overview.js";
@@ -16,10 +17,12 @@ import { ADVANCED, MENU_NAMES, menuHtml } from "./menu.js";
 import { parseCoordinates, startOutline } from "./start.js";
 import { Adversary } from "./adversary.js";
 import { ScenarioEditor } from "./editor.js";
-import { buildEmbedDialog, copyText, linkQuery, pageAddress, readLink, setUpEmbed, whenFirstSeen } from "./embed.js";
+import { ALIASES, buildEmbedDialog, copyText, linkQuery, pageAddress, readLink, setUpEmbed, whenFirstSeen } from "./embed.js";
+import { hostMessages } from "./kit/link-kit.js";
 
 const $ = (id) => document.getElementById(id);
 renderIcons();
+const toast = createToast($("toast"));
 // A run described by the page's link, and the small embed version of the page (embed.js).
 const link = readLink(location.search);
 const embedded = link.embed;
@@ -35,6 +38,8 @@ let dirty = false;
 let frame = null;
 let restartTimer = 0; // a settings change waiting to rebuild the run (0 = none)
 let firstFrame = true;
+let host = null;        // the page that embeds this one, when it drives the run (mm:* messages, at the end)
+let frameWaiters = []; // callbacks for the next frame from the worker
 
 // Info cards under a setting: what the choice means, given the algorithm chosen now.
 const settings = buildSettings($("settings_body"), onSettingChange, {
@@ -48,7 +53,7 @@ if (Object.keys(link.settings).length) settings.apply(link.settings);
 renderIcons($("settings_body"));
 renderIcons($("coords"));
 const inspector = new Inspector({
-  card: $("inspector"), tip: $("tip"), renderer, client,
+  card: $("inspector"), tip: createTip($("tip")), renderer, client,
   onCenter: (x, y) => renderer.centerOn(x, y),
 });
 
@@ -371,6 +376,7 @@ function newRun({ quiet = false, keepView = false } = {}) {
   showNotes([]);
   renderer.options.visibility = c.visibility_radius;
   renderer.options.compassError = c.frames === "compass" ? c.compass_error : 0;
+  renderer.options.frames = c.frames; // the robots' axes in this run (the inspector's local view)
   // "Who sees whom" means something only when robots see just a part of the swarm.
   const limitedSight = c.visibility_radius != null;
   $("links").hidden = !limitedSight;
@@ -461,6 +467,7 @@ function onSettingChange(key) {
 function setState(next) {
   const was = state;
   state = next;
+  if (next !== was) host?.update(next === "ended" ? "end" : "update");
   const running = next === "running";
   // Playing: the brief folds to one line so the robots have the room; a click opens it again.
   if (running && was !== "running" && brief.open) { brief.open = false; renderBrief(); }
@@ -686,8 +693,7 @@ function drawTrace() {
   if (count < 2) return;
   const ys = sizes.map((v) => Math.log10(Math.max(v, 1e-7)));
   const lo = Math.min(...ys), hi = Math.max(...ys, lo + 0.5), t1 = times[count - 1] || 1;
-  const css = getComputedStyle(document.documentElement);
-  ctx.strokeStyle = css.getPropertyValue("--accent").trim() || "#2f5bea";
+  ctx.strokeStyle = renderer.theme.accent;
   ctx.lineWidth = 2.5; ctx.lineJoin = "round";
   ctx.beginPath();
   times.forEach((t, k) => { const x = 6 + ((W - 12) * t) / t1, y = H - 8 - ((H - 16) * (ys[k] - lo)) / (hi - lo); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
@@ -760,6 +766,7 @@ function updateCaption(f) {
 
 client.on("frame", (f) => {
   frame = f;
+  for (const done of frameWaiters.splice(0)) done();
   if (f.notes) showNotes(f.notes);
   // The adversary's schedule ran out: the run waits, paused, for the next choice.
   if (f.awaiting && !f.playing && state === "running") { client.stopPulling(); setState("paused"); }
@@ -927,14 +934,14 @@ function updateLegend() {
   const counts = renderer.counts;
   const items = COLORS.map((c, i) => [c, counts[i]]).filter(([, n]) => n > 0);
   $("legend").innerHTML = items.map(([c, n]) =>
-    `<span class="item"><span class="dot" style="background:${c.fill}"></span>${c.label} <span class="count">${n.toLocaleString()}</span></span>`).join("")
+    `<span class="item" data-state="${c.key}">${dotHtml(c)}${c.label} <span class="count">${n.toLocaleString()}</span></span>`).join("")
     || `<span class="item">No robots</span>`;
   // Pattern Formation's overlay colours, while the pattern is drawn.
   const p = renderer.patternStats;
   if (p) {
     $("legend").innerHTML +=
-      `<span class="item"><span class="swatch-line" style="background:${PATTERN_COLORS.line}"></span>Pattern (${p.points} points)</span>`
-      + `<span class="item"><span class="swatch-ring" style="border-color:${PATTERN_COLORS.reached}"></span>On a pattern point <span class="count">${p.reached}</span></span>`;
+      `<span class="item"><span class="swatch-line" style="background:var(--m-pattern-line)"></span>Pattern (${p.points} points)</span>`
+      + `<span class="item"><span class="swatch-ring" style="border-color:var(--m-pattern-reached)"></span>On a pattern point <span class="count">${p.reached}</span></span>`;
   }
 }
 
@@ -998,16 +1005,12 @@ function toggleSettings() {
 /** Tell the renderer which parts of the window the floating panels cover,
  * and let the CSS stack panels under the toolbar and stats at any width. */
 function updateInsets() {
-  const visible = (id) => { const el = $(id); return !el.hidden && getComputedStyle(el).display !== "none" ? el.getBoundingClientRect() : null; };
-  const root = document.documentElement.style;
-  const toolbar = visible("toolbar");
-  root.setProperty("--top-h", `${Math.round(toolbar ? toolbar.bottom : 0)}px`);
-  const hud = visible("hud");
-  root.setProperty("--hud-bottom", `${Math.round(hud ? hud.bottom : 0)}px`);
-  // Where the view tools start: the brief, when it sits in the right-hand column, stops above them.
-  const toolsBox = visible("tools");
-  root.setProperty("--tools-top", `${Math.round(toolsBox ? toolsBox.top : innerHeight)}px`);
-  const settingsRect = visible("settings"), tools = visible("tools"), legend = visible("legend"), briefRect = visible("model_notes");
+  // The kit publishes --top-h, --hud-bottom and --tools-top (where the view tools start: the brief, when it
+  // sits in the right-hand column, stops above them) and returns the boxes of the panels on screen.
+  const boxes = measurePanels(["settings", "legend", "model_notes", "turn_caption"]);
+  const visible = (id) => boxes[id];
+  const toolbar = boxes.toolbar, hud = boxes.hud;
+  const settingsRect = boxes.settings, tools = boxes.tools, legend = boxes.legend, briefRect = boxes.model_notes;
   // The overview map sits just left of the view tools, in the bottom right corner.
   if (tools && tools.height > tools.width) $("overview").style.right = `${Math.round(innerWidth - tools.left + 8)}px`;
   if (embedded) {
@@ -1148,27 +1151,18 @@ async function exportCsv() {
 }
 
 /* ------------------------------------------------------------------ theme */
-const THEMES = ["system", "light", "dark"];
-const media = matchMedia("(prefers-color-scheme: dark)");
-function currentTheme() { try { return localStorage.getItem("lcm-theme") || "system"; } catch { return "system"; } }
-function applyTheme(t, save = true) {
-  if (t === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = t;
-  const dark = t === "dark" || (t === "system" && media.matches);
-  document.documentElement.dataset.resolvedTheme = dark ? "dark" : "light";
-  if (save) try {
-    localStorage.setItem("lcm-theme", t);
-    localStorage.setItem("darkMode", String(dark)); // shared with docs.html
-  } catch {}
-  $("theme").innerHTML = icon(dark ? "sun" : "moon");
-  $("theme").title = `Theme: ${t} (T)`;
-  renderer.readTheme();
-}
-function cycleTheme() { applyTheme(THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length]); }
-$("theme").addEventListener("click", cycleTheme);
-media.addEventListener("change", () => { if (currentTheme() === "system") applyTheme("system"); });
+// system → light → dark, kept under "lcm-theme" (kit/shell.js); the renderer re-reads its colours each time.
+const theme = createTheme({
+  key: "lcm-theme", button: $("theme"),
+  onChange: ({ dark, saved }) => {
+    if (saved) try { localStorage.setItem("darkMode", String(dark)); } catch {} // shared with docs.html
+    renderer.readTheme();
+    updateLegend();
+  },
+});
+const cycleTheme = theme.cycle;
 // A theme in the link is for this page only: it does not change the reader's choice for the simulator.
-applyTheme(link.theme ?? currentTheme(), !link.theme);
+theme.apply(link.theme ?? theme.current, !link.theme);
 
 /* ---------------------------------------------- canvas: pan, zoom, pick */
 const canvas = $("canvas");
@@ -1271,69 +1265,147 @@ updateInsets();
 renderer.resetView();
 
 /* -------------------------------------------------------------- shortcuts */
-function openShortcuts(open) { $("shortcuts").hidden = !open; if (open) $("shortcuts").querySelector("button").focus(); }
-$("help").addEventListener("click", () => openShortcuts(true));
-$("shortcuts").addEventListener("click", (e) => { if (e.target === e.currentTarget || e.target.closest("[data-action=close]")) openShortcuts(false); });
-
-window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    if (!$("shortcuts").hidden) openShortcuts(false);
-    else if (!$("export_menu").hidden) $("export_menu").hidden = true;
-    else if (!$("examples_menu").hidden) { openExamples(false); $("examples").focus(); }
-    else if (adversary.on && adversary.chosen.length) adversary.action("clear");
-    else if (editor.on) setEditor(false);
-    else if (measure.on) { if (measure.a) { measure.a = measure.b = measure.hover = null; renderer.requestDraw(); } else setMeasure(false); }
-    else inspector.select(-1);
-    return;
-  }
-  if (embedded && e.key !== " ") return; // embedded: Space plays and pauses, nothing else
-  if (!$("embed_dialog").hidden) return; // the embed window is open: keys are for it
-  const typing = e.target.closest?.("input, select, textarea");
-  if (editor.on && !typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); editor.undo(); return; }
-  if (settings.editor.isOpen || typing || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (editor.on && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); editor.remove(editor.hovered); return; }
-  if (adversary.on && e.key === "Enter" && !e.target.closest?.("button, a, summary")) { e.preventDefault(); adversary.action("play"); return; }
-  // Space/Enter on a focused button already clicks it; don't toggle twice.
-  if ((e.key === " " || e.key === "Enter") && e.target.closest?.("button, a, summary")) return;
-  const actions = {
-    " ": play,
-    ArrowRight: () => step(e.shiftKey ? "time" : "event"),
-    r: newRun, R: newRun,
-    f: () => renderer.resetView(), F: toggleFullscreen,
-    z: toggleFollow, Z: toggleFollow,
-    g: toggleGrid, G: toggleGrid,
-    p: toggleTrails, P: toggleTrails,
-    o: toggleOverview, O: toggleOverview,
-    m: toggleMeasure, M: toggleMeasure,
-    "[": () => renderer.rotateBy(15), "]": () => renderer.rotateBy(-15), "\\": () => renderer.setRotation(0),
-    d: () => setEditor(!editor.on), D: () => setEditor(!editor.on),
-    a: () => setAdversary(!adversary.on), A: () => setAdversary(!adversary.on),
-    "+": () => renderer.zoomAt(1.25), "=": () => renderer.zoomAt(1.25), "-": () => renderer.zoomAt(0.8),
-    v: toggleLinks, V: toggleLinks,
-    s: toggleSettings, S: toggleSettings,
-    h: toggleClean, H: toggleClean,
-    e: exportPng, E: exportCsv,
-    t: cycleTheme, T: cycleTheme,
-    "?": () => openShortcuts(true),
-  };
-  const action = actions[e.key];
-  if (action) { e.preventDefault(); action(); }
+// One table makes both the keyboard handler and the list the ? key shows (kit/shell.js), so they cannot disagree.
+function onEscape() {
+  if (!$("export_menu").hidden) $("export_menu").hidden = true;
+  else if (!$("examples_menu").hidden) { openExamples(false); $("examples").focus(); }
+  else if (adversary.on && adversary.chosen.length) adversary.action("clear");
+  else if (editor.on) setEditor(false);
+  else if (measure.on) { if (measure.a) { measure.a = measure.b = measure.hover = null; renderer.requestDraw(); } else setMeasure(false); }
+  else inspector.select(-1);
+}
+/** The next slower (-1) or faster (+1) entry of the playback menu. */
+function stepSpeed(by) {
+  const select = $("playback"), options = [...select.options];
+  const to = Math.max(0, Math.min(options.length - 1, select.selectedIndex + by));
+  if (to === select.selectedIndex) return;
+  select.selectedIndex = to;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  toast(`Speed: ${options[to].text}`);
+}
+const shortcuts = createShortcuts({
+  overlay: $("shortcuts"), button: $("help"),
+  rows: [
+    { label: "Play / pause", keys: [{ key: " ", run: play }] },
+    { label: "Step one event", keys: [{ key: "ArrowRight", shift: false, run: () => step("event") }] },
+    { label: "Step one unit of simulated time", keys: [{ key: "ArrowRight", shift: true, run: () => step("time") }] },
+    { label: "Reset with the current settings", keys: [{ key: "r", run: () => newRun() }] },
+    { label: "Slower / faster playback", keys: [{ key: ",", run: () => stepSpeed(-1) }, { key: ".", run: () => stepSpeed(1) }] },
+    { label: "Fit the world in view", keys: [{ key: "f", shift: false, run: () => renderer.resetView() }] },
+    { label: "Turn the view 15° anticlockwise / clockwise (Shift + scroll: freely; <kbd>\\</kbd>: upright)",
+      keys: [{ key: "[", run: () => renderer.rotateBy(15) }, { key: "]", run: () => renderer.rotateBy(-15) }, { key: "\\", run: () => renderer.setRotation(0), hidden: true }] },
+    { label: "Measure: click a point or a robot, then a second one (Esc clears)", keys: [{ key: "m", run: toggleMeasure }] },
+    { label: "Show or hide the overview map (click it to move the view)", keys: [{ key: "o", run: toggleOverview }] },
+    { label: "Show or hide the grid (it shows the scale as you zoom)", keys: [{ key: "g", run: toggleGrid }] },
+    { label: "Follow the swarm: zoom in as it shrinks", keys: [{ key: "z", run: toggleFollow }] },
+    { label: "Full screen on / off", keys: [{ key: "f", shift: true, run: toggleFullscreen }] },
+    { label: "Zoom in / out (or scroll)",
+      keys: [{ key: "+", run: () => renderer.zoomAt(1.25) }, { key: "=", run: () => renderer.zoomAt(1.25), hidden: true }, { key: "-", run: () => renderer.zoomAt(0.8) }] },
+    { label: "Pan · click a robot to inspect it", show: "Drag" },
+    { label: "Show who sees whom (limited visibility)", keys: [{ key: "v", run: toggleLinks }] },
+    { label: "Motion trails (paths) on / off", keys: [{ key: "p", run: toggleTrails }] },
+    { label: "Scenario editor: click to add, drag to move, Shift + click to stack, Alt + click to remove", keys: [{ key: "d", run: () => setEditor(!editor.on) }] },
+    { label: "Play the adversary: click a robot, then Enter (or click its path to stop it)", keys: [{ key: "a", run: () => setAdversary(!adversary.on) }] },
+    { label: "Show / hide settings", keys: [{ key: "s", run: toggleSettings }] },
+    { label: "Hide panels (clean view)", keys: [{ key: "h", run: toggleClean }] },
+    { label: "Export PNG / CSV", keys: [{ key: "e", shift: false, run: exportPng }, { key: "e", shift: true, run: exportCsv }] },
+    { label: "Theme: system → light → dark", keys: [{ key: "t", run: cycleTheme }] },
+    { label: "Deselect / close", keys: [{ key: "Escape", always: true, run: onEscape }] },
+    { label: "This help", keys: [{ key: "?", run: () => shortcuts.open(true) }] },
+  ],
+  // Keys the page keeps for itself: an embedded demo (Space only), the embed window, the coordinate
+  // editor, and the scenario editor's and the adversary's own keys.
+  guard: (e) => {
+    if (embedded && e.key !== " ") return true;
+    if (!$("embed_dialog").hidden) return true;
+    const typing = e.target.closest?.("input, select, textarea");
+    if (editor.on && !typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); editor.undo(); return true; }
+    if (settings.editor.isOpen || typing || e.ctrlKey || e.metaKey || e.altKey) return true;
+    if (editor.on && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); editor.remove(editor.hovered); return true; }
+    if (adversary.on && e.key === "Enter" && !e.target.closest?.("button, a, summary")) { e.preventDefault(); adversary.action("play"); return true; }
+    return false;
+  },
 });
 
-function toggleClean() { document.body.classList.toggle("clean"); updateInsets(); }
-
-/* ------------------------------------------------------------------ toast */
-let toastTimer = 0;
-function toast(message, error = false) {
-  const t = $("toast");
-  t.textContent = message;
-  t.className = error ? "error" : "";
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, error ? 8000 : 2500);
-}
+function toggleClean() { setClean(); updateInsets(); }
 
 /* ------------------------------------------------------------------ embed */
 // Embedded in another page: play by itself the first time it is scrolled into view; after that the
 // play button is the reader's.
 if (link.autoplay) window.lcm.ready.then(() => whenFirstSeen(() => { if (state === "ready") play(); }));
+
+/* Driven by the page that embeds this one (kit/link-kit.js):
+ *   frame.contentWindow.postMessage({ type: "mm:set", settings: { robots: 12, scheduler: "ssync" } }, "*")
+ * Every command answers with { type: "mm:state", state: { state, time, robots, … } }. */
+const SETTING_KINDS = Object.fromEntries(SETTINGS.filter((s) => s.kind !== "fixed").map((s) => [s.key, s.kind]));
+/** Resolves at the next frame from the worker (or after a second without one), so an answer describes the run after the command. */
+const nextFrame = () => new Promise((resolve) => {
+  const timer = setTimeout(resolve, 1000);
+  frameWaiters.push(() => { clearTimeout(timer); resolve(); });
+});
+const runnable = () => state === "ready" || state === "paused" || state === "running";
+function hostState() {
+  const f = frame ?? {};
+  return {
+    state, algorithm: algorithmKey(), speed: $("playback").value === "Infinity" ? "max" : $("playback").value,
+    time: f.time ?? 0, robots: f.robots ?? 0, terminated: f.terminated ?? 0, epochs: f.epochs ?? 0, events: f.events ?? 0,
+    stop: f.stop ?? null, settings: { ...settings.values },
+  };
+}
+/** `mm:set`: { key, value }, { settings: { key: value, … } }, { algorithm } and { speed }, in any mix. Unknown names are refused. */
+async function hostSet({ key, value, settings: many, algorithm, speed } = {}) {
+  const asked = { ...(many ?? {}) };
+  if (key !== undefined) asked[key] = value;
+  const entries = {};
+  for (const [name, raw] of Object.entries(asked)) {
+    const k = ALIASES[name] ?? name;
+    if (!(k in SETTING_KINDS)) throw new Error(`unknown setting ${name}`);
+    entries[k] = SETTING_KINDS[k] === "switch" && typeof raw === "string" ? !/^(0|false|no|off)$/i.test(raw) : raw;
+  }
+  let rebuilt = false;
+  if (algorithm !== undefined) {
+    if (algorithm !== "advanced" && !algorithms.some((a) => a.key === algorithm)) throw new Error(`unknown algorithm ${algorithm}`);
+    selectAlgorithm(algorithm);
+    onAlgorithmChange(); // starts the new algorithm's run
+    rebuilt = true;
+  }
+  if (speed !== undefined) {
+    const v = String(speed) === "max" ? "Infinity" : String(speed);
+    updatePlaybackOptions();
+    if (![...$("playback").options].some((o) => o.value === v)) throw new Error(`unknown speed ${speed}`);
+    $("playback").value = v;
+    $("playback").dispatchEvent(new Event("change"));
+  }
+  if (Object.keys(entries).length) {
+    // In the settings list's order: a choice that resets the ones under it comes first.
+    settings.apply(Object.fromEntries(SETTINGS.filter((s) => s.key in entries).map((s) => [s.key, entries[s.key]])));
+    if (!newRun({ quiet: true })) throw new Error("these settings do not make a run");
+    rebuilt = true;
+  }
+  if (rebuilt) await nextFrame();
+}
+host = hostMessages({
+  sim: "lcm",
+  origin: link.origin,
+  state: hostState,
+  methods: {
+    play() { if (state === "ready" || state === "paused") play(); },
+    pause() { if (state === "running") play(); },
+    /** One event (`unit: "event"`, the default) or one tick of time (`"time"`), `count` times. */
+    async step({ unit = "event", count = 1 } = {}) {
+      if (!["event", "time"].includes(unit)) throw new Error(`unknown unit ${unit} (event, time)`);
+      if (restartTimer && !newRun({ quiet: true })) throw new Error("these settings do not make a run");
+      if (!runnable()) return;
+      client.step(unit, Math.max(1, Math.min(10000, Math.round(Number(count)) || 1)));
+      setState("paused");
+      await nextFrame();
+    },
+    async reset() {
+      if (!newRun({ quiet: true })) throw new Error("these settings do not make a run");
+      await nextFrame();
+    },
+    set: hostSet,
+  },
+});
+window.lcm.host = host;
+window.lcm.ready.then(() => host.ready());

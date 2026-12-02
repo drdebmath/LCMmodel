@@ -13,6 +13,8 @@
       if (t !== "system") document.documentElement.dataset.theme = t;
     })();
   </script>
+  <link rel="stylesheet" href="web/kit/tokens.css">
+  <link rel="stylesheet" href="web/kit/chrome.css">
   <link rel="stylesheet" href="web/styles.css">
 </head>
 <body>
@@ -79,14 +81,7 @@
   </section>
 
   <!-- Inspector -->
-  <section id="inspector" class="panel" hidden aria-label="Selected robot">
-    <h3><span data-field="title">Robot</span><span data-field="status"></span><span class="spacer"></span>
-      <button class="btn small" data-action="center" title="Center view on this robot" aria-label="Center view"><span data-icon="target" data-size="15"></span></button>
-      <button class="btn small" data-action="close" title="Close (Esc)" aria-label="Close"><span data-icon="close" data-size="15"></span></button>
-    </h3>
-    <dl></dl>
-    <p class="why" data-field="why" hidden></p>
-  </section>
+  <section id="inspector" class="panel" hidden aria-label="Selected robot"></section>
 
   <!-- Legend -->
   <div id="legend" class="panel" aria-label="Legend"></div>
@@ -147,37 +142,8 @@
     <div class="panel dialog"><div class="loading"><span class="spinner"></span><span id="loading_text">Starting the Rust core…</span></div></div>
   </div>
 
-  <div id="shortcuts" class="overlay" hidden>
-    <div class="panel dialog" role="dialog" aria-modal="true" aria-labelledby="shortcuts_title">
-      <button class="btn small close" data-action="close" aria-label="Close"><span data-icon="close" data-size="15"></span></button>
-      <h2 id="shortcuts_title">Keyboard shortcuts</h2>
-      <div class="keys">
-        <span class="combo"><kbd>Space</kbd></span><span>Play / pause</span>
-        <span class="combo"><kbd>→</kbd></span><span>Step one event</span>
-        <span class="combo"><kbd>Shift + →</kbd></span><span>Step one unit of simulated time</span>
-        <span class="combo"><kbd>R</kbd></span><span>Reset with the current settings</span>
-        <span class="combo"><kbd>F</kbd></span><span>Fit the world in view</span>
-        <span class="combo"><kbd>[</kbd> / <kbd>]</kbd></span><span>Turn the view 15° anticlockwise / clockwise (Shift + scroll: freely; <kbd>\</kbd>: upright)</span>
-        <span class="combo"><kbd>M</kbd></span><span>Measure: click a point or a robot, then a second one (Esc clears)</span>
-        <span class="combo"><kbd>O</kbd></span><span>Show or hide the overview map (click it to move the view)</span>
-        <span class="combo"><kbd>G</kbd></span><span>Show or hide the grid (it shows the scale as you zoom)</span>
-        <span class="combo"><kbd>Z</kbd></span><span>Follow the swarm: zoom in as it shrinks</span>
-        <span class="combo"><kbd>Shift + F</kbd></span><span>Full screen on / off</span>
-        <span class="combo"><kbd>+</kbd> / <kbd>−</kbd></span><span>Zoom in / out (or scroll)</span>
-        <span class="combo"><kbd>Drag</kbd></span><span>Pan · click a robot to inspect it</span>
-        <span class="combo"><kbd>V</kbd></span><span>Show who sees whom (limited visibility)</span>
-        <span class="combo"><kbd>P</kbd></span><span>Motion trails (paths) on / off</span>
-        <span class="combo"><kbd>D</kbd></span><span>Scenario editor: click to add, drag to move, Shift + click to stack, Alt + click to remove</span>
-        <span class="combo"><kbd>A</kbd></span><span>Play the adversary: click a robot, then Enter (or click its path to stop it)</span>
-        <span class="combo"><kbd>S</kbd></span><span>Show / hide settings</span>
-        <span class="combo"><kbd>H</kbd></span><span>Hide panels (clean view)</span>
-        <span class="combo"><kbd>E</kbd> / <kbd>Shift + E</kbd></span><span>Export PNG / CSV</span>
-        <span class="combo"><kbd>T</kbd></span><span>Theme: system → light → dark</span>
-        <span class="combo"><kbd>Esc</kbd></span><span>Deselect / close</span>
-        <span class="combo"><kbd>?</kbd></span><span>This help</span>
-      </div>
-    </div>
-  </div>
+  <!-- Keyboard shortcuts: written by web/kit/shell.js from the same table the key handler reads. -->
+  <div id="shortcuts" class="overlay" hidden></div>
 
   <script type="module" src="web/app.js"></script>
 </body>

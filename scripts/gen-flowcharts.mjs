@@ -1051,6 +1051,8 @@ const PAGE = `<!DOCTYPE html>
       if (t !== "system") document.documentElement.dataset.theme = t;
     })();
   </script>
+  <link rel="stylesheet" href="kit/tokens.css">
+  <link rel="stylesheet" href="kit/chrome.css">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="docs.css">
 </head>
