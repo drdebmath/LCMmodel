@@ -660,6 +660,33 @@ export function notes(config_json) {
 }
 
 /**
+ * Where Pattern Formation puts its pattern for robots at `xy` (`[x0, y0, x1, y1, …]`,
+ * in the frame the page draws in): the pattern's points in the order the pattern was
+ * given, as `[x0, y0, x1, y1, …]`, or an empty list when the robots are not as many
+ * distinct points as the pattern has. The robots all work this out for themselves in
+ * their own axes; it is the same placement in any of them.
+ *
+ * # Errors
+ * Malformed JSON or a pattern that cannot be formed.
+ * @param {string} config_json
+ * @param {Float64Array} xy
+ * @returns {Float64Array}
+ */
+export function pattern_placement(config_json, xy) {
+    const ptr0 = passStringToWasm0(config_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArrayF64ToWasm0(xy, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.pattern_placement(ptr0, len0, ptr1, len1);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v3;
+}
+
+/**
  * The predefined pattern shapes, as JSON `[{"key": …, "name": …}, …]`.
  * The `key` is what the UI sends back in the config's `target_pattern`.
  * @returns {string}
@@ -863,6 +890,13 @@ function passArray8ToWasm0(arg, malloc) {
 function passArrayF32ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 4, 4) >>> 0;
     getFloat32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayF64ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 8, 8) >>> 0;
+    getFloat64ArrayMemory0().set(arg, ptr / 8);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }

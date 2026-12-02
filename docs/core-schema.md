@@ -58,6 +58,8 @@ JSON form (serde, camelCase is **not** used; names match `main.js params()`):
 | Field | Type | Rule |
 | --- | --- | --- |
 | `algorithm` | string | A registry key (`lcm_algorithms::REGISTRY`): the ports of the original simulator (`Gathering`, `SEC`, `CircleFormation`, `GoToCenter`, `SqGathering`, `PatternFormation`, `SqPatternFormation`) and the algorithms of [models.md](models.md). A registry entry may refuse settings outside its paper's model (`ConfigError::Unsupported`) |
+| `target_pattern` | string | The pattern-formation algorithms only: `star` (default), `circle`, `square`, `triangle`, `pentagon`, `hexagon`, `line`, `cross` or `heart`. Each is the set of its corner points (`sq_pattern_formation::shape_points`) |
+| `target_points` | `[[x,y],…]` or null | The pattern-formation algorithms only: a custom pattern, used instead of `target_pattern`. Finite numbers. `SqPatternFormation` needs at least as many robots as points; `PatternFormation` needs exactly one robot per point, no two points equal |
 | `num_of_robots` | u32 | 1 ..= 100 000 |
 | `initial_positions` | `[[x,y],…]` or null | If null or its length ≠ `num_of_robots`, positions are drawn (§4.3) |
 | `robot_speeds` | f64 | > 0, finite |
@@ -329,6 +331,13 @@ simulation index order for compatibility. Spreading uses the visible label
 or its Look-local entry for its coincident-point nudge. The SqPatternFormation
 adapter uses the simulation index in `me` to retrieve the robot's private
 compass before calling the paper's algorithm.
+`PatternFormation` uses none of `me`, `view.id`, `view.state` or the order of
+the view: it reads the positions through `Look::occupied()`, so it sees what the
+multiplicity model lets it see (it uses only which points are occupied, never a
+count), in the robot's own frame. It is therefore frame-equivariant (§7.1:
+`tests/local_frames.rs`) and gives the same run under every `ids` model
+(`tests/pattern_formation.rs`). Its `plan` refuses limited, obstructed and
+defected views, faults and a robot count other than the pattern's size.
 A colour outside the palette is ignored. All members of a synchronous round
 observe the colours from before any member computes, and valid updates persist
 even when the robot does not move.

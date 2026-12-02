@@ -628,13 +628,14 @@ export class Renderer {
     return disk >= 3 ? Math.min(disk, HUGE) : Math.min(9, base * Math.sqrt(this.zoom));
   }
 
-  /** The pattern overlay: drawn only once Sequential Pattern Formation has formed the pattern. */
+  /** The pattern overlay: Pattern Formation's placement while it runs, or Sequential Pattern Formation's once formed. */
   patternOverlay(frame) {
     return frame.pattern.world ? this.formedOverlay(frame) : null;
   }
 
   /**
-   * Sequential Pattern Formation, once formed: the pattern's points exactly where the robots formed it
+   * The pattern's points where they are placed (Pattern Formation: where the robots would put it now,
+   * `tolerance` of the pattern's size counts as on a point; Sequential Pattern Formation: exactly where the robots formed it
    * (`frame.pattern.world`, already in the frame's coordinates), and for each robot the point it stands
    * on. Several robots may share a point (n > |P̂|): all of them get the halo.
    */
@@ -642,7 +643,7 @@ export class Renderer {
     const { xy, flags } = frame, { world: pts, m } = frame.pattern, n = flags.length;
     let span = 0;
     for (let k = 2; k < pts.length; k += 2) span = Math.max(span, Math.hypot(pts[k] - pts[0], pts[k + 1] - pts[1]));
-    const tol = 1e-6 * span + 1e-9;
+    const tol = (frame.pattern.tolerance ?? 1e-6) * span + 1e-9;
     const slot = new Int32Array(n).fill(-1);
     let reached = 0;
     for (let i = 0; i < n; i++) {

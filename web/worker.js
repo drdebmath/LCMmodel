@@ -83,6 +83,7 @@ let batch = 64;      // events per advance() call, tuned so one call takes ~1 ms
 let busyMs = 0;      // compute time since the last frame was sent
 let sinceMs = 0;     // wall time the last frame was sent
 let patternClosed = true; // whether the formed pattern's outline is closed
+let pfConfig = null; // Pattern Formation: the config, to place the pattern for the robots where they stand
 let sqpfRun = false; // Sequential Pattern Formation: the shape is drawn once the robots have formed it
 let spare = null;    // buffers the page returned, refilled for the next frame
 let run = 0;         // id of the current simulation, from the page
@@ -237,6 +238,18 @@ function postFrame(extra = {}) {
   let pattern = null;
   // SqPF: once the occupied points are the pattern, its points where the robots stand (in the order the
   // pattern was given, so joining them draws the shape), as offsets from the frame's origin like `xy`.
+  // Pattern Formation: the pattern where the robots, working in their own axes, would put it now.
+  if (pfConfig && n <= 300) {
+    const ox = sim.frame_origin_x(), oy = sim.frame_origin_y();
+    const at = new Float64Array(2 * n);
+    for (let k = 0; k < 2 * n; k += 2) { at[k] = b.xy[k] + ox; at[k + 1] = b.xy[k + 1] + oy; }
+    const w = wasm.pattern_placement(pfConfig, at);
+    if (w.length) {
+      const world = new Float64Array(w.length);
+      for (let k = 0; k < w.length; k += 2) { world[k] = w[k] - ox; world[k + 1] = w[k + 1] - oy; }
+      pattern = { world, m: w.length / 2, closed: patternClosed, tolerance: 2e-3 };
+    }
+  }
   if (sqpfRun) {
     const w = sim.formed_pattern();
     if (w.length) {
@@ -322,6 +335,7 @@ self.onmessage = async ({ data }) => {
         filteredSight = data.config.body_model === "fat" || data.config.obstructed_visibility || (data.config.view_model?.kind ?? "full") !== "full";
         patternClosed = data.config.target_pattern !== "line";
         sqpfRun = data.config.algorithm === "SqPatternFormation";
+        pfConfig = data.config.algorithm === "PatternFormation" ? JSON.stringify(data.config) : null;
         mutualVisibility = data.config.algorithm === "MutualVisibility";
         seeing = null;
         run = data.run ?? run + 1;

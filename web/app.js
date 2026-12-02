@@ -236,6 +236,12 @@ const LOCKS = {
   SqGathering: {
     num_of_faults: { value: 0, reason: "it assumes robots that never fail" },
   },
+  PatternFormation: {
+    num_of_faults: { value: 0, reason: "a crashed robot looks like a waiting one to the others" },
+    unlimited_visibility: { value: true, reason: "its centre and scale weigh every robot" },
+    view_model: { value: "full", reason: "its centre and scale weigh every robot" },
+    obstructed_visibility: { value: false, reason: "its centre and scale weigh every robot" },
+  },
 };
 LOCKS.RandomizedGatheringUniform = LOCKS.RandomizedGathering;
 
@@ -262,7 +268,7 @@ function config() {
   if (PATTERN_ALGORITHMS.includes(c.algorithm)) {
     // One robot per pattern point: the robot count follows the points (a predefined shape is its
     // corners, see SHAPE_POINTS). SqPF's paper allows n ≥ |P̂| (extra robots stack on pattern points);
-    // the page fixes n = |P̂| so that no robot is left over.
+    // the page fixes n = |P̂| so that no robot is left over (Pattern Formation needs exactly that).
     c.target_points = shape === "custom" ? customPattern().points : shapePoints(shape);
     c.num_of_robots = c.target_points.length;
     if (Array.isArray(c.initial_positions) && c.initial_positions.length !== c.num_of_robots) c.initial_positions = null;
@@ -274,7 +280,7 @@ function config() {
 }
 
 /** The algorithms that form a pattern chosen in the toolbar's pattern list. */
-const PATTERN_ALGORITHMS = ["SqPatternFormation"];
+const PATTERN_ALGORITHMS = ["PatternFormation", "SqPatternFormation"];
 /** One robot per pattern point: the Robots slider follows the chosen pattern and is locked. */
 const onePerPoint = () => PATTERN_ALGORITHMS.includes(algorithmKey());
 /** The pattern list applies only to the pattern-formation algorithms; hide it otherwise. */
@@ -304,7 +310,7 @@ function modelLockFor(a) {
 
 /**
  * The predefined shapes as their corner points (one robot per corner; the outlines match
- * pattern_formation.rs). Circle and heart have no corners, so they are 12 points around the curve.
+ * `shape_points` in sq_pattern_formation.rs). Circle and heart have no corners, so they are 12 points around the curve.
  */
 const SHAPE_POINTS = (() => {
   const S = 100, ring = (k, phase, rad = () => 1) => Array.from({ length: k }, (_, i) => {
@@ -731,6 +737,7 @@ const fmtSize = (v) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 1
 const RULES = {
   Gathering: "Each robot walks to the average position of the robots it sees, so the swarm shrinks towards its centre. A robot terminates once everyone it sees is within ε of that point.",
   SEC: "Each robot walks to the nearest point on the smallest circle around the robots it sees. The run ends when every robot is on the circle.",
+  PatternFormation: "Each robot works out, from the points it sees and in its own axes, where the pattern goes: on the swarm's centre of gravity, sized by its spread, turned to fit the angular order of the robots best. It walks to the pattern point its own point is paired with. A symmetric swarm, or robots sharing a point, makes the robots wait.",
   GoToCenter: "Each robot heads for the centre of the smallest circle around the robots it sees, but only as far as it can without losing sight of a neighbour.",
   SqGathering: "One robot at a time; robots can tell a stack from a single robot. With one stack everyone walks to it; with several, a robot on a stack steps halfway to its nearest neighbour; with none, a robot walks onto its nearest neighbour.",
   Spreading: "Each robot walks to the centre of its Voronoi cell, so crowded robots move apart until the swarm covers the space evenly.",

@@ -31,6 +31,7 @@ const CLIENT = "web/client.js";
 const RENDERER = "web/renderer.js";
 const SQ = "crates/lcm-algorithms/src/sq_gathering.rs";
 const SQPF = "crates/lcm-algorithms/src/sq_pattern_formation.rs";
+const PATTERN = "crates/lcm-algorithms/src/pattern_formation.rs";
 
 // ------------------------------------------------------------- helpers ----
 
@@ -663,6 +664,81 @@ const CHARTS = [
             edge("g_g", "g_i", "yes"),
             edge("g_i", "g_j"),
             edge("g_h", "g_j", null, "elbow"),
+        ],
+    },
+    {
+        "id": "pattern-formation",
+        "title": "Pattern Formation (anonymous, any scheduler)",
+        "short": "Preset and custom shapes; robots use only their own view, own axes and no identities",
+        "blurb": (
+            "Every robot builds the same placement of the chosen pattern from what it sees: centred on the " +
+            "swarm's centre of gravity, sized by its spread, turned so that the angular order of the robots " +
+            "fits the pattern best. It then walks to the pattern point its own point is paired with. This is " +
+            "the recipe of the original simulator's star formation (after Suzuki & Yamashita, 1999), taken " +
+            "from Shiva498689's sqpf-clean branch (preset shapes, custom points) and rebuilt so that a robot " +
+            "uses only its own Look: no world axes, no identities, no robot count. It is not Sequential " +
+            "Pattern Formation (arXiv:2412.10733, chart 7): it runs under any scheduler, but only forms the " +
+            "pattern from a swarm that has no symmetry the pattern lacks."
+        ),
+        "notes": [
+            "Robots work in their own axes (rotated, disoriented, or shared) and are anonymous: the " +
+            "placement is a function of the occupied points alone, so the decision, turned back into world " +
+            "coordinates, is the same from every frame, under every labelling and every listing order of " +
+            "the robots (tests/pattern_formation.rs, tests/local_frames.rs).",
+            "The pattern has exactly as many points as there are robots. Two robots on one point cannot " +
+            "choose different points, and the multiplicity setting is not used: the run waits and ends stalled.",
+            "The size is the root-mean-square distance from the centre, so the frame does not jump around " +
+            "the way a farthest-robot or SEC-based frame can; for a fixed pairing the best turn has a closed form.",
+            "When several placements fit equally well and a robot's point would differ between them (a " +
+            "symmetric swarm that the pattern does not share) the robot stays: a deterministic anonymous robot " +
+            "cannot break such a symmetry. Robots with no common handedness may also place the pattern flipped.",
+            "It finishes when every robot is within a millionth of the swarm's spread of its point. A looser " +
+            "limit lets some robots stop early and the rest chase a placement that no longer settles.",
+            "Each activation costs about 2n² work: n shifts (twice without a common handedness), each summing n pairs.",
+        ],
+        "lanes": ["rows", [["What it sees", 0, 2], ["Place the pattern", 3, 6], ["Decide", 7, 9]]],
+        "nodes": [
+            node("pf_comp", "Compute", 1, 0, "entry", [PATTERN, "compute"], "PatternFormation::compute()",
+                 "Called from the COMPUTE phase of chart 2 with the robot's snapshot, in its own axes. Robots " +
+                 "are oblivious, so it starts from scratch every time."),
+            node("pf_occ", "Occupied points", 1, 1, "step", null, "its own Look · no ids, no counts",
+                 "The distinct points where robots stand, and the one the robot is on. Nothing else of the " +
+                 "snapshot is used: not the order the simulator lists the robots in, not identities."),
+            node("pf_size", "As many points as the pattern?", 1, 2, "decision", null, "|P| = |F|",
+                 "Fewer points than the pattern means robots share a point; they cannot choose different pattern " +
+                 "points, so nobody can fix it."),
+            node("pf_wait", "Stay, keep waiting", 0, 2, "end", null, "a stack, or the wrong swarm",
+                 "The robot stays where it is and does not terminate; the run ends stalled."),
+            node("pf_frame", "Centre and spread", 1, 3, "step", [PATTERN, "normalise"], "centroid · RMS radius",
+                 "Both the swarm and the pattern are centred on their centre of gravity and scaled to unit " +
+                 "spread. Every robot gets the same numbers from the same points, in any axes."),
+            node("pf_sort", "Sort both by angle", 1, 4, "step", [PATTERN, "angular_order"], "two rings round the centre",
+                 "The swarm's points and the pattern's points (and the flipped pattern, for robots with no " +
+                 "common handedness) each form a ring in the order a clock hand sweeps past them."),
+            node("pf_fit", "Best shift and turn", 1, 5, "step", [PATTERN, "place"], "least squared misfit",
+                 "For each cyclic shift pair the rings off and fit the best rotation in closed form; keep the " +
+                 "shift with the least misfit. This is the placement of the pattern in the robot's own frame."),
+            node("pf_tie", "Several equal fits that send me elsewhere?", 1, 6, "decision", null, "a symmetric swarm",
+                 "If placements tie and this robot's point differs between them, it would have to guess."),
+            node("pf_done", "Everyone on their point?", 1, 7, "decision", null, "within 10⁻⁶ of the spread",
+                 "The worst-placed robot, in every tied fit, is within a millionth of the swarm's spread of its point."),
+            node("pf_term", "Terminate", 0, 7, "end", null, "pattern formed",
+                 "The robot stops for good."),
+            node("pf_move", "Walk to my point", 2, 7, "out", null, "target = the point I am paired with",
+                 "Chart 2 takes over (freeze check, then the move). Next time it wakes, it does all of this again."),
+        ],
+        "edges": [
+            edge("pf_comp", "pf_occ"),
+            edge("pf_occ", "pf_size"),
+            edge("pf_size", "pf_wait", "no"),
+            edge("pf_size", "pf_frame", "yes"),
+            edge("pf_frame", "pf_sort"),
+            edge("pf_sort", "pf_fit"),
+            edge("pf_fit", "pf_tie"),
+            edge("pf_tie", "pf_wait", "yes", "elbow"),
+            edge("pf_tie", "pf_done", "no"),
+            edge("pf_done", "pf_term", "yes"),
+            edge("pf_done", "pf_move", "no"),
         ],
     },
 ]

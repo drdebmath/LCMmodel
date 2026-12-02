@@ -2,7 +2,7 @@
 //!                          — run a configuration to the end and print a summary. With `--trace`,
 //!                            also write what every robot event did: JSON lines, or CSV if the file
 //!                            name ends in `.csv`. `--ticks` adds the clock ticks to the trace.
-//! `lcm bench [--algorithm A] [--robots N] [--seconds S] [--visibility V]`
+//! `lcm bench [--algorithm A] [--robots N] [--seconds S] [--visibility V] [--ids unique]`
 //!                          — throughput of the core on this machine.
 //! `lcm seq [config.json] [flags]` — SqGathering on the sequential scheduler,
 //!                          turn by turn (see `seq.rs`).
@@ -22,7 +22,7 @@ fn main() {
         Some("bench") => bench(&args[1..]),
         Some("seq") => seq::run(&args[1..]).map(|code| if code != 0 { std::process::exit(code) }),
         Some("ring") => ring(&args[1..]),
-        _ => Err("usage: lcm run <config.json> [--trace <file>] [--ticks] | lcm seq [config.json] [flags] | lcm ring <config.json> [--trace] | lcm bench [--algorithm A] [--robots N] [--seconds S] [--visibility V]".to_owned()),
+        _ => Err("usage: lcm run <config.json> [--trace <file>] [--ticks] | lcm seq [config.json] [flags] | lcm ring <config.json> [--trace] | lcm bench [--algorithm A] [--robots N] [--seconds S] [--visibility V] [--ids ID]".to_owned()),
     };
     if let Err(message) = result {
         eprintln!("{message}");
@@ -306,8 +306,13 @@ fn bench(args: &[String]) -> Result<(), String> {
     let robots: u32 = flag(args, "--robots", 10_000)?;
     let seconds: f64 = flag(args, "--seconds", 5.0)?;
     let visibility: f64 = flag(args, "--visibility", 0.0)?;
+    // Pattern Formation (shared axes) needs `--ids unique`.
+    let ids: String = flag(args, "--ids", "anonymous".to_owned())?;
+    let ids = serde_json::from_value(serde_json::Value::String(ids.clone()))
+        .map_err(|_| format!("--ids: {ids:?} is not anonymous, homonymous, unique or legacy"))?;
     let config = SimConfig {
         algorithm,
+        ids,
         num_of_robots: robots,
         visibility_radius: (visibility > 0.0).then_some(visibility),
         random_seed: 1,

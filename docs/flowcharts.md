@@ -18,6 +18,7 @@ explains itself, steps marked `</>` open their code, and a guided tour walks thr
 6. [SqGathering (Algorithm 8)](#6-sqgathering-algorithm-8) — Gathering with weak multiplicity detection, one robot per turn
 7. [Sequential Pattern Formation (Algorithms 1 and 7)](#7-sequential-pattern-formation-algorithms-1-and-7) — Any pattern from any start, one robot per turn, robots with private frames
 8. [Go-To-Center](#8-go-to-center) — Head for the centre without losing sight of anyone
+9. [Pattern Formation (anonymous, any scheduler)](#9-pattern-formation-anonymous-any-scheduler) — Preset and custom shapes; robots use only their own view, own axes and no identities
 
 ---
 
@@ -774,7 +775,7 @@ requestFrame() {
 }
 ```
 
-`slice` — [`web/worker.js:196`](../web/worker.js#L196)
+`slice` — [`web/worker.js:197`](../web/worker.js#L197)
 
 ```js
 function slice(gen) {
@@ -805,7 +806,7 @@ function slice(gen) {
 }
 ```
 
-`advance` — [`crates/lcm-wasm/src/lib.rs:171`](../crates/lcm-wasm/src/lib.rs#L171)
+`advance` — [`crates/lcm-wasm/src/lib.rs:197`](../crates/lcm-wasm/src/lib.rs#L197)
 
 ```rust
 /// Handles up to `max_events` events, stopping early before the first
@@ -821,7 +822,7 @@ pub fn advance(&mut self, max_events: u32, until_time: f64) -> Stop {
 }
 ```
 
-`postFrame` — [`web/worker.js:231`](../web/worker.js#L231)
+`postFrame` — [`web/worker.js:232`](../web/worker.js#L232)
 
 ```js
 function postFrame(extra = {}) {
@@ -833,6 +834,18 @@ function postFrame(extra = {}) {
   let pattern = null;
   // SqPF: once the occupied points are the pattern, its points where the robots stand (in the order the
   // pattern was given, so joining them draws the shape), as offsets from the frame's origin like `xy`.
+  // Pattern Formation: the pattern where the robots, working in their own axes, would put it now.
+  if (pfConfig && n <= 300) {
+    const ox = sim.frame_origin_x(), oy = sim.frame_origin_y();
+    const at = new Float64Array(2 * n);
+    for (let k = 0; k < 2 * n; k += 2) { at[k] = b.xy[k] + ox; at[k + 1] = b.xy[k + 1] + oy; }
+    const w = wasm.pattern_placement(pfConfig, at);
+    if (w.length) {
+      const world = new Float64Array(w.length);
+      for (let k = 0; k < w.length; k += 2) { world[k] = w[k] - ox; world[k + 1] = w[k + 1] - oy; }
+      pattern = { world, m: w.length / 2, closed: patternClosed, tolerance: 2e-3 };
+    }
+  }
   if (sqpfRun) {
     const w = sim.formed_pattern();
     if (w.length) {
@@ -883,7 +896,7 @@ function postFrame(extra = {}) {
 }
 ```
 
-`fill_frame` — [`crates/lcm-wasm/src/lib.rs:531`](../crates/lcm-wasm/src/lib.rs#L531)
+`fill_frame` — [`crates/lcm-wasm/src/lib.rs:557`](../crates/lcm-wasm/src/lib.rs#L557)
 
 ```rust
 /// Captures the current state straight into caller-owned arrays, so the
@@ -912,7 +925,7 @@ pub fn fill_frame(
 }
 ```
 
-`draw` — [`web/renderer.js:712`](../web/renderer.js#L712)
+`draw` — [`web/renderer.js:713`](../web/renderer.js#L713)
 
 ```js
 draw(ctx = this.ctx, dpr = this.dpr) {
@@ -2864,5 +2877,232 @@ pub(crate) fn welzl_recur(
             }
         }
     }
+}
+```
+
+---
+
+## 9. Pattern Formation (anonymous, any scheduler)
+
+Every robot builds the same placement of the chosen pattern from what it sees: centred on the swarm's centre of gravity, sized by its spread, turned so that the angular order of the robots fits the pattern best. It then walks to the pattern point its own point is paired with. This is the recipe of the original simulator's star formation (after Suzuki & Yamashita, 1999), taken from Shiva498689's sqpf-clean branch (preset shapes, custom points) and rebuilt so that a robot uses only its own Look: no world axes, no identities, no robot count. It is not Sequential Pattern Formation (arXiv:2412.10733, chart 7): it runs under any scheduler, but only forms the pattern from a swarm that has no symmetry the pattern lacks.
+
+```mermaid
+flowchart TD
+    classDef k_entry fill:#e8eefd,stroke:#2f5bea,color:#111,stroke-width:1.5px
+    classDef k_step fill:#ffffff,stroke:#9aa1ad,color:#111
+    classDef k_decision fill:#fff4dc,stroke:#d18b00,color:#111
+    classDef k_end fill:#e3f6e8,stroke:#1f9d55,color:#111,stroke-width:1.5px
+    classDef k_out fill:#f1f2f5,stroke:#9aa1ad,color:#333
+    subgraph lane0["What it sees"]
+        pf_comp(["Compute<br/><small>PatternFormation::compute()</small>"])
+        pf_occ["Occupied points<br/><small>its own Look · no ids, no counts</small>"]
+        pf_size{"As many points as the pattern?<br/><small>|P| = |F|</small>"}
+        pf_wait(["Stay, keep waiting<br/><small>a stack, or the wrong swarm</small>"])
+    end
+    subgraph lane1["Place the pattern"]
+        pf_frame["Centre and spread<br/><small>centroid · RMS radius</small>"]
+        pf_sort["Sort both by angle<br/><small>two rings round the centre</small>"]
+        pf_fit["Best shift and turn<br/><small>least squared misfit</small>"]
+        pf_tie{"Several equal fits that send me elsewhere?<br/><small>a symmetric swarm</small>"}
+    end
+    subgraph lane2["Decide"]
+        pf_done{"Everyone on their point?<br/><small>within 10⁻⁶ of the spread</small>"}
+        pf_term(["Terminate<br/><small>pattern formed</small>"])
+        pf_move[/"Walk to my point<br/><small>target = the point I am paired with</small>"/]
+    end
+    class pf_comp k_entry
+    class pf_occ k_step
+    class pf_size k_decision
+    class pf_wait k_end
+    class pf_frame k_step
+    class pf_sort k_step
+    class pf_fit k_step
+    class pf_tie k_decision
+    class pf_done k_decision
+    class pf_term k_end
+    class pf_move k_out
+    pf_comp --> pf_occ
+    pf_occ --> pf_size
+    pf_size -- "no" --> pf_wait
+    pf_size -- "yes" --> pf_frame
+    pf_frame --> pf_sort
+    pf_sort --> pf_fit
+    pf_fit --> pf_tie
+    pf_tie -- "yes" --> pf_wait
+    pf_tie -- "no" --> pf_done
+    pf_done -- "yes" --> pf_term
+    pf_done -- "no" --> pf_move
+```
+
+- Robots work in their own axes (rotated, disoriented, or shared) and are anonymous: the placement is a function of the occupied points alone, so the decision, turned back into world coordinates, is the same from every frame, under every labelling and every listing order of the robots (tests/pattern_formation.rs, tests/local_frames.rs).
+- The pattern has exactly as many points as there are robots. Two robots on one point cannot choose different points, and the multiplicity setting is not used: the run waits and ends stalled.
+- The size is the root-mean-square distance from the centre, so the frame does not jump around the way a farthest-robot or SEC-based frame can; for a fixed pairing the best turn has a closed form.
+- When several placements fit equally well and a robot's point would differ between them (a symmetric swarm that the pattern does not share) the robot stays: a deterministic anonymous robot cannot break such a symmetry. Robots with no common handedness may also place the pattern flipped.
+- It finishes when every robot is within a millionth of the swarm's spread of its point. A looser limit lets some robots stop early and the rest chase a placement that no longer settles.
+- Each activation costs about 2n² work: n shifts (twice without a common handedness), each summing n pairs.
+
+| Step | What happens |
+| --- | --- |
+| Compute | Called from the COMPUTE phase of chart 2 with the robot's snapshot, in its own axes. Robots are oblivious, so it starts from scratch every time. |
+| Occupied points | The distinct points where robots stand, and the one the robot is on. Nothing else of the snapshot is used: not the order the simulator lists the robots in, not identities. |
+| As many points as the pattern? | Fewer points than the pattern means robots share a point; they cannot choose different pattern points, so nobody can fix it. |
+| Stay, keep waiting | The robot stays where it is and does not terminate; the run ends stalled. |
+| Centre and spread | Both the swarm and the pattern are centred on their centre of gravity and scaled to unit spread. Every robot gets the same numbers from the same points, in any axes. |
+| Sort both by angle | The swarm's points and the pattern's points (and the flipped pattern, for robots with no common handedness) each form a ring in the order a clock hand sweeps past them. |
+| Best shift and turn | For each cyclic shift pair the rings off and fit the best rotation in closed form; keep the shift with the least misfit. This is the placement of the pattern in the robot's own frame. |
+| Several equal fits that send me elsewhere? | If placements tie and this robot's point differs between them, it would have to guess. |
+| Everyone on their point? | The worst-placed robot, in every tied fit, is within a millionth of the swarm's spread of its point. |
+| Terminate | The robot stops for good. |
+| Walk to my point | Chart 2 takes over (freeze check, then the move). Next time it wakes, it does all of this again. |
+
+`compute` — [`crates/lcm-algorithms/src/pattern_formation.rs:284`](../crates/lcm-algorithms/src/pattern_formation.rs#L284)
+
+```rust
+fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
+    let (occupied, mine) = look.occupied();
+    let points: Vec<Point> = occupied.iter().map(|o| o.at).collect();
+    let stay = Decision {
+        target: look.position,
+        terminate: false,
+        overlay: OverlayUpdate::Keep,
+        color: None,
+    };
+    let Some(placement) = self.place(&points) else {
+        return stay; // a stack, or a swarm that is not the pattern's size: nothing to do
+    };
+    let first = &placement.fits[0];
+    let target = first.placed[first.pair[mine]];
+    let near = SAME * placement.radius;
+    if placement
+        .fits
+        .iter()
+        .any(|f| dist(f.placed[f.pair[mine]], target) > near)
+    {
+        return stay; // a symmetric swarm: equally good placements send this robot elsewhere
+    }
+    let tolerance = (DONE * placement.radius).max(look.model.eps);
+    let formed = placement
+        .fits
+        .iter()
+        .all(|f| placement.error(f, &points) < tolerance);
+    Decision {
+        target,
+        terminate: formed,
+        overlay: OverlayUpdate::Keep,
+        color: None,
+    }
+}
+```
+
+`normalise` — [`crates/lcm-algorithms/src/pattern_formation.rs:243`](../crates/lcm-algorithms/src/pattern_formation.rs#L243)
+
+```rust
+/// `points` as seen from their centroid in units of their RMS radius, with the
+/// centroid and the radius (`None` when the points are all one point).
+#[allow(clippy::cast_precision_loss)]
+fn normalise(points: &[Point]) -> (Vec<Point>, Option<(Point, f64)>) {
+    let inv = 1.0 / points.len().max(1) as f64;
+    let cx = points.iter().map(|p| p.x).sum::<f64>() * inv;
+    let cy = points.iter().map(|p| p.y).sum::<f64>() * inv;
+    let rms = libm::sqrt(
+        points
+            .iter()
+            .map(|p| (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy))
+            .sum::<f64>()
+            * inv,
+    );
+    if rms.is_nan() || rms <= 0.0 {
+        return (points.to_vec(), None);
+    }
+    let unit = points
+        .iter()
+        .map(|p| Point::new((p.x - cx) / rms, (p.y - cy) / rms))
+        .collect();
+    (unit, Some((Point::new(cx, cy), rms)))
+}
+```
+
+`angular_order` — [`crates/lcm-algorithms/src/pattern_formation.rs:267`](../crates/lcm-algorithms/src/pattern_formation.rs#L267)
+
+```rust
+/// The indices of `unit` sorted by angle about the origin, then by distance. Only
+/// the cyclic order matters to the matching, so where the angles are cut does not.
+fn angular_order(unit: &[Point]) -> Vec<usize> {
+    let key = |p: &Point| (libm::atan2(p.y, p.x), libm::hypot(p.x, p.y));
+    let mut order: Vec<usize> = (0..unit.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (ka, kb) = (key(&unit[a]), key(&unit[b]));
+        ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+    });
+    order
+}
+```
+
+`place` — [`crates/lcm-algorithms/src/pattern_formation.rs:166`](../crates/lcm-algorithms/src/pattern_formation.rs#L166)
+
+```rust
+/// The placements of the pattern that fit the occupied points `points` best,
+/// or `None` unless there are exactly as many points as the pattern has
+/// (and they are not all one point).
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn place(&self, points: &[Point]) -> Option<Placement> {
+    let m = self.pattern.len();
+    if points.len() != m {
+        return None;
+    }
+    let (unit, centre_radius) = normalise(points);
+    let (centre, radius) = centre_radius?;
+    let robots = angular_order(&unit);
+    let mut fits: Vec<Fit> = Vec::new();
+    for mirror in [false, true]
+        .into_iter()
+        .take(if self.chiral { 1 } else { 2 })
+    {
+        let template: Vec<Point> = self
+            .pattern
+            .iter()
+            .map(|q| Point::new(if mirror { -q.x } else { q.x }, q.y))
+            .collect();
+        let slots = angular_order(&template);
+        for shift in 0..m {
+            let (mut dot, mut cross) = (0.0, 0.0);
+            for (i, &ri) in robots.iter().enumerate() {
+                let (p, q) = (unit[ri], template[slots[(i + shift) % m]]);
+                dot += p.x * q.x + p.y * q.y;
+                cross += q.x * p.y - q.y * p.x;
+            }
+            // The squared misfit of the best rotation: |p|² and |q|² sum to m each.
+            let misfit = 2.0 * (m as f64) - 2.0 * libm::hypot(dot, cross);
+            let turn = libm::atan2(cross, dot);
+            let (sin, cos) = (libm::sin(turn), libm::cos(turn));
+            let placed: Vec<Point> = template
+                .iter()
+                .map(|q| {
+                    Point::new(
+                        centre.x + radius * (q.x * cos - q.y * sin),
+                        centre.y + radius * (q.x * sin + q.y * cos),
+                    )
+                })
+                .collect();
+            let mut pair = vec![0; m];
+            for (i, &ri) in robots.iter().enumerate() {
+                pair[ri] = slots[(i + shift) % m];
+            }
+            fits.push(Fit {
+                misfit,
+                placed,
+                pair,
+            });
+        }
+    }
+    let best = fits.iter().map(|f| f.misfit).fold(f64::INFINITY, f64::min);
+    fits.retain(|f| f.misfit <= best + TIE);
+    fits.sort_by(|a, b| a.misfit.total_cmp(&b.misfit));
+    Some(Placement {
+        centre,
+        radius,
+        fits,
+    })
 }
 ```

@@ -9,7 +9,8 @@
 //! work with by returning [`ConfigError::Unsupported`].
 //!
 //! Gathering and SEC are ported; they drive the core's parity tests. Uniform
-//! Circle Formation, Go-To-Center, Spreading and TwoTask are ported too.
+//! Circle Formation, Pattern Formation (shared axes), Go-To-Center, Spreading and
+//! TwoTask are ported too.
 //! SqGathering (Algorithm 8 of the sequential-schedulers paper) and Sequential
 //! Pattern Formation (its Algorithms 1 and 7, SqPF / SqPF′) are new: they refuse
 //! any scheduler but the sequential one, and SqPF runs its robots in the paper's
@@ -22,6 +23,7 @@ pub mod crash_gathering;
 mod gathering;
 mod go_to_center;
 pub mod mutual_visibility;
+pub mod pattern_formation;
 pub mod randomized_gathering;
 mod sec;
 mod spreading;
@@ -32,6 +34,7 @@ pub mod sq_trace;
 pub use circle_formation::CircleFormation;
 pub use gathering::Gathering;
 pub use go_to_center::GoToCenter;
+pub use pattern_formation::PatternFormation;
 pub use sec::Sec;
 pub use spreading::Spreading;
 pub use sq_gathering::SqGathering;
@@ -83,7 +86,7 @@ fn two_task(_: &SimConfig) -> Result<Plan, ConfigError> {
     })
 }
 
-/// The predefined pattern shapes offered to the UI, as
+/// The predefined pattern shapes of the pattern-formation algorithms offered to the UI, as
 /// `(key, display name)`. The key is the lowercase `PatternShape` name the
 /// frontend sends back in `target_pattern`.
 pub const PATTERNS: &[(&str, &str)] = &[
@@ -113,6 +116,11 @@ pub const REGISTRY: &[Entry] = &[
         key: "CircleFormation",
         name: "Uniform Circle Formation",
         build: one::<CircleFormation>,
+    },
+    Entry {
+        key: pattern_formation::KEY,
+        name: "Pattern Formation",
+        build: pattern_formation::plan,
     },
     Entry {
         key: "SqPatternFormation",
@@ -182,6 +190,7 @@ pub fn requirements(key: &str) -> (bool, bool) {
 pub fn notes(key: &str, config: &SimConfig) -> Vec<String> {
     match key {
         "SqGathering" => sq_gathering::notes(config),
+        "PatternFormation" => pattern_formation::notes(config),
         "CompassGathering" => compass_gathering::notes(config),
         "CrashGathering" => crash_gathering::notes(config),
         "MutualVisibility" => mutual_visibility::notes(config),

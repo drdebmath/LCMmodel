@@ -266,9 +266,13 @@ pub enum ScheduleEnd {
     Await,
 }
 
-/// Sequential Pattern Formation target: which predefined shape the robots form.
+/// Pattern-formation target: which predefined shape the robots form.
 ///
-/// Backed by Universal Pattern Formation (Flocchini, Navarra, Pattanayak,
+/// `PatternFormation` (shared axes; not the paper's algorithm) samples
+/// `num_of_robots` points along the shape's outline and forms them in the
+/// world's orientation, up to translation and scale only.
+///
+/// `SqPatternFormation` is backed by Universal Pattern Formation (Flocchini, Navarra, Pattanayak,
 /// Piselli & Santoro, arXiv:2412.10733): under a sequential scheduler oblivious
 /// robots can form *any* pattern given as a finite set of points, irrespective
 /// of its rotation, reflection, translation and scaling. Each variant below is
@@ -303,13 +307,15 @@ pub enum PatternShape {
 #[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct SimConfig {
     pub algorithm: String,
-    /// Sequential Pattern Formation only: which predefined shape to form.
+    /// The pattern-formation algorithms only: which predefined shape to form.
     /// Ignored by the other algorithms. Defaults to the 5-pointed star.
     pub target_pattern: PatternShape,
-    /// Sequential Pattern Formation only: a user-given pattern as world points,
-    /// used instead of `target_pattern` when set. Only its shape matters (it is
-    /// formed up to translation, rotation, reflection and scale). There must be
-    /// at least as many robots as points.
+    /// The pattern-formation algorithms only: a user-given pattern as world
+    /// points, used instead of `target_pattern` when set. SqPatternFormation forms
+    /// it up to translation, rotation, reflection and scale and needs at least as
+    /// many robots as points. PatternFormation forms it in the world's
+    /// orientation, up to translation and scale only, and needs exactly one point
+    /// per robot.
     pub target_points: Option<Vec<[f64; 2]>>,
     pub num_of_robots: u32,
     pub initial_positions: Option<Vec<[f64; 2]>>,
@@ -537,8 +543,8 @@ impl SimConfig {
             }
         }
         if let Some(points) = &self.target_points {
-            // How many points a pattern needs is the algorithm's business
-            // (SqPatternFormation: at most one per robot).
+            // How many points a pattern needs is the algorithm's business: at most one
+            // per robot for SqPatternFormation, exactly one per robot for PatternFormation.
             if points
                 .iter()
                 .any(|p| !p[0].is_finite() || !p[1].is_finite())

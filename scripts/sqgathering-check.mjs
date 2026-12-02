@@ -186,6 +186,35 @@ check("simulator: the formed shape is drawn, joining the pattern points, every r
   await js("JSON.stringify(window.lcm.renderer.patternStats)"));
 await shot("sim-sqpf-formed");
 
+// Pattern Formation: the anonymous algorithm that runs under any scheduler, in the robots' own axes.
+await pick("PatternFormation");
+await sleep(400);
+await js(`window.lcm.settings.set("rigid_movement", true); window.lcm.settings.set("scheduler", "async"); window.lcm.settings.set("frames", "disoriented"); window.lcm.settings.set("ids", "anonymous")`);
+check("simulator: Pattern Formation frees the scheduler, shows the pattern list, and locks faults and full sight",
+  await js(`(() => { const v = window.lcm.settings.values, q = (k, t) => document.querySelector('[data-key="' + k + '"] ' + t);
+    return !q("scheduler", "select").disabled && !document.getElementById("target-pattern").hidden
+      && v.num_of_faults === 0 && v.unlimited_visibility && v.view_model === "full"
+      && /like a waiting one/.test(document.querySelector('.field[data-key=num_of_faults] .lock-note')?.textContent ?? ''); })()`),
+  await js(`JSON.stringify((() => { const v = window.lcm.settings.values, q = (k, t) => document.querySelector('[data-key="' + k + '"] ' + t);
+    return { sched: q("scheduler", "select").disabled, hidden: document.getElementById("target-pattern").hidden, f: v.num_of_faults, u: v.unlimited_visibility, vm: v.view_model, note: document.querySelector('.field[data-key=num_of_faults] .lock-note')?.textContent }; })())`));
+await js(`(() => { const t = document.getElementById("target-pattern"); t.value = "hexagon"; t.dispatchEvent(new Event("change")); })()`);
+await js("document.getElementById('reset').click()");
+await sleep(400);
+check("simulator: Pattern Formation takes anonymous robots in their own axes, one per pattern point (6 for a hexagon)",
+  await js(`window.lcm.state === "ready" && window.lcm.settings.values.num_of_robots === 6 && window.lcm.settings.values.ids === "anonymous"
+    && window.lcm.settings.values.frames === "disoriented" && window.lcm.renderer.frame.flags.length === 6`),
+  await js("JSON.stringify([window.lcm.state, window.lcm.settings.values.num_of_robots, window.lcm.settings.values.ids, window.lcm.settings.values.frames, window.lcm.renderer.frame?.flags.length])"));
+await js("document.getElementById('playback').value = 'Infinity'; document.getElementById('playback').dispatchEvent(new Event('change'))");
+await js("document.getElementById('play').click()");
+check("simulator: Pattern Formation ends with every robot terminated",
+  await until("window.lcm.state === 'ended' && window.lcm.stats.terminated === window.lcm.stats.robots", 90000),
+  await js("document.getElementById('hud_status').textContent"));
+check("simulator: its pattern is drawn where the robots put it, every robot on a point",
+  await js(`(() => { const f = window.lcm.renderer.frame, s = window.lcm.renderer.patternStats;
+    return !!(f.pattern && f.pattern.world && f.pattern.m === 6 && s && s.reached === f.robots); })()`),
+  await js("JSON.stringify(window.lcm.renderer.patternStats)"));
+await shot("sim-pattern-formation");
+
 // ── layout ───────────────────────────────────────────────────────────────
 for (const [name, w, h, dpr, touch] of [["phone", 375, 812, 2, true], ["tablet", 768, 1024, 2, true], ["desktop", 1440, 900, 1, false]]) {
   await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dpr, mobile: touch });

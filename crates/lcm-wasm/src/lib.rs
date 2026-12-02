@@ -95,6 +95,32 @@ pub fn patterns() -> String {
     serde_json::Value::Array(list).to_string()
 }
 
+/// Where Pattern Formation puts its pattern for robots at `xy` (`[x0, y0, x1, y1, …]`,
+/// in the frame the page draws in): the pattern's points in the order the pattern was
+/// given, as `[x0, y0, x1, y1, …]`, or an empty list when the robots are not as many
+/// distinct points as the pattern has. The robots all work this out for themselves in
+/// their own axes; it is the same placement in any of them.
+///
+/// # Errors
+/// Malformed JSON or a pattern that cannot be formed.
+#[wasm_bindgen]
+pub fn pattern_placement(config_json: &str, xy: &[f64]) -> Result<Vec<f64>, JsError> {
+    let config: SimConfig = serde_json::from_str(config_json)?;
+    let algorithm = lcm_algorithms::PatternFormation::of(&config).map_err(|e| JsError::new(&e))?;
+    let points: Vec<lcm_core::Point> = xy
+        .chunks_exact(2)
+        .map(|c| lcm_core::Point::new(c[0], c[1]))
+        .collect();
+    let Some(placement) = algorithm.place(&points) else {
+        return Ok(Vec::new());
+    };
+    Ok(placement.fits[0]
+        .placed
+        .iter()
+        .flat_map(|p| [p.x, p.y])
+        .collect())
+}
+
 #[wasm_bindgen]
 pub struct WasmSimulation {
     sim: Simulation,

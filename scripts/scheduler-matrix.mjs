@@ -28,7 +28,7 @@ for (const { key } of JSON.parse(algorithms())) {
   for (const scheduler of SCHEDULERS) {
     for (const [moveName, movement] of Object.entries(MOVEMENT)) {
       const config = {
-        algorithm: key, scheduler, num_of_robots: TWO_ROBOTS.test(key) ? 2 : 12, random_seed: 7,
+        algorithm: key, scheduler, num_of_robots: TWO_ROBOTS.test(key) ? 2 : key === "PatternFormation" ? 10 : 12, random_seed: 7,
         max_events: 300_000, ...movement, ...(scheduler === "kasync" ? { k_async: 2 } : {}),
       };
       const label = `${key.padEnd(27)} ${scheduler.padEnd(10)} ${moveName.padEnd(9)}`;

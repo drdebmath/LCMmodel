@@ -43,6 +43,12 @@ fn agreement(key: &str, chirality: bool) -> f64 {
     let config = SimConfig {
         algorithm: key.to_owned(),
         scheduler: SchedulerKind::Sequential,
+        // Pattern Formation is checked as for disoriented robots (it also flips its pattern then).
+        frames: if key == "PatternFormation" {
+            lcm_core::Frames::Disoriented
+        } else {
+            lcm_core::Frames::Global
+        },
         ..SimConfig::default()
     };
     // Two-robot algorithms refuse the default swarm: build them for two.
@@ -76,7 +82,12 @@ fn agreement(key: &str, chirality: bool) -> f64 {
     let mut scratch = Scratch::default();
     let mut agree = 0;
     for _ in 0..TRIALS {
-        let n = 3 + rng.index(6);
+        // Pattern Formation needs as many robots as its pattern (the star) has points.
+        let n = if key == "PatternFormation" {
+            10
+        } else {
+            3 + rng.index(6)
+        };
         let points: Vec<Point> = (0..n)
             .map(|_| Point::new(rng.uniform(-100.0, 100.0), rng.uniform(-100.0, 100.0)))
             .collect();

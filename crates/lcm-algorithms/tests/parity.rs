@@ -212,10 +212,17 @@ fn every_registered_algorithm_builds() {
             ..SimConfig::default()
         };
         // Two-robot algorithms refuse the default swarm: build them for two.
+        // Pattern Formation needs one robot per point of its pattern (the star: 10).
         let mut sim = lcm_algorithms::simulation(&config)
             .or_else(|_| {
                 lcm_algorithms::simulation(&SimConfig {
                     num_of_robots: 2,
+                    ..config.clone()
+                })
+            })
+            .or_else(|_| {
+                lcm_algorithms::simulation(&SimConfig {
+                    num_of_robots: 10,
                     ..config.clone()
                 })
             })
