@@ -890,6 +890,8 @@ await js("window.lcm.ready");
 check("disk bodies render at their world radius and the SSYNC caption names the subset",
   await js(`lcm.renderer.robotRadius(4) === 12 * lcm.renderer.scale &&
     /Round 1 · 2 of 4 robots active/.test(document.getElementById('turn_caption').innerText)`));
+check("the renderer receives the core's homonymous labels",
+  await js("lcm.renderer.frame.labels.join() === '0,1,0,1'"));
 await clickAt(...await robotAt(0));
 check("selection distinguishes occluded robots from dropped robots, with FSTA and a visible label",
   await until(`Array.from(lcm.renderer.options.sight ?? []).join() === '1,1,2,3'

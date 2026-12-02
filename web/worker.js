@@ -319,7 +319,7 @@ self.onmessage = async ({ data }) => {
         sim = null;
         sim = new wasm.WasmSimulation(JSON.stringify(data.config));
         privateAxes = ["rotated", "disoriented", "one_axis"].includes(data.config.frames);
-        filteredSight = data.config.obstructed_visibility || (data.config.view_model?.kind ?? "full") !== "full";
+        filteredSight = data.config.body_model === "fat" || data.config.obstructed_visibility || (data.config.view_model?.kind ?? "full") !== "full";
         patternClosed = data.config.target_pattern !== "line";
         sqpfRun = data.config.algorithm === "SqPatternFormation";
         mutualVisibility = data.config.algorithm === "MutualVisibility";
@@ -333,7 +333,7 @@ self.onmessage = async ({ data }) => {
         tracePoint(true);
         busyMs = 0;
         sinceMs = 0;
-        postFrame({ notes: JSON.parse(wasm.notes(JSON.stringify(data.config))) });
+        postFrame({ labels: sim.robot_labels(), notes: JSON.parse(wasm.notes(JSON.stringify(data.config))) });
         break;
       case "play":
         if (sim && stop === "running" && !playing) { playing = true; generation++; reanchor(); yieldThenSlice(); }

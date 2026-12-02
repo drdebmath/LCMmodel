@@ -21,10 +21,11 @@ pub struct Model {
     pub multiplicity: MultiplicityModel,
 }
 
-/// The robots one robot sees at the instant of its look, in ID order,
-/// including itself. Structure of arrays in a buffer reused across looks.
+/// The robots one robot sees at the instant of its look, including itself.
+/// Unlabeled and homonymous views use local coordinate order. Structure of arrays in a buffer reused across looks.
 #[derive(Clone, Debug, Default)]
 pub struct View {
+    /// Unique labels, or indices scoped to this Look.
     pub id: Vec<u32>,
     pub pos: Vec<Point>,
     pub state: Vec<RobotState>,
@@ -90,6 +91,55 @@ impl View {
         filter(&mut self.colors, keep);
     }
 
+    pub(crate) fn canonicalize(
+        &mut self,
+        me: usize,
+        order: &mut Vec<usize>,
+        out: &mut Self,
+    ) -> usize {
+        // Reuse the previous permutation: consecutive full views in the
+        // global frame tend to have nearly the same order.
+        if order.len() != self.len() {
+            order.clear();
+            order.extend(0..self.len());
+        }
+        order.sort_by(|&a, &b| self.compare_entries(a, b).then((a == me).cmp(&(b == me))));
+        out.clear();
+        let mut me_index = 0;
+        for (i, &j) in order.iter().enumerate() {
+            if j == me {
+                me_index = i;
+            }
+            out.push(
+                u32::try_from(i).unwrap_or(u32::MAX),
+                self.pos[j],
+                self.state[j],
+                self.terminated[j],
+                self.frozen[j],
+            );
+            if !self.labels.is_empty() {
+                out.labels.push(self.labels[j]);
+            }
+            if !self.colors.is_empty() {
+                out.colors.push(self.colors[j]);
+            }
+        }
+        std::mem::swap(self, out);
+        me_index
+    }
+
+    pub(crate) fn compare_entries(&self, a: usize, b: usize) -> std::cmp::Ordering {
+        self.pos[a]
+            .x
+            .total_cmp(&self.pos[b].x)
+            .then(self.pos[a].y.total_cmp(&self.pos[b].y))
+            .then_with(|| self.labels.get(a).cmp(&self.labels.get(b)))
+            .then_with(|| self.colors.get(a).cmp(&self.colors.get(b)))
+            .then_with(|| (self.state[a] as u8).cmp(&(self.state[b] as u8)))
+            .then_with(|| self.terminated[a].cmp(&self.terminated[b]))
+            .then_with(|| self.frozen[a].cmp(&self.frozen[b]))
+    }
+
     /// Positions of robots that have not crashed, in view order.
     pub fn live_positions(&self) -> impl Iterator<Item = Point> + '_ {
         self.pos
@@ -102,6 +152,7 @@ impl View {
 
 /// One robot's look: its identity and position, what it sees, and the model.
 pub struct Look<'a> {
+    /// The observer's entry in `view.id` (legacy algorithms may use a simulation index).
     pub me: u32,
     pub me_index: usize,
     pub position: Point,
@@ -171,6 +222,12 @@ pub trait Algorithm {
     fn key(&self) -> &'static str;
 
     fn compute(&self, look: &Look<'_>, rng: &mut Rng, scratch: &mut Scratch) -> Decision;
+
+    /// Compatibility hook for algorithms that historically take the
+    /// observer's simulation index as an input even with anonymous labels.
+    fn legacy_identity(&self) -> bool {
+        false
+    }
 
     /// The algorithm draws random numbers to decide. A randomized run can
     /// stand still for an epoch and still move later, so the core's stall

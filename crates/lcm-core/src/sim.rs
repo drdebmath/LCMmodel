@@ -72,8 +72,7 @@ pub enum StopReason {
     MaxEvents,
     /// The configured `max_time` limit.
     MaxTime,
-    /// Sequential scheduler: a whole epoch passed in which no robot moved or
-    /// terminated, so nothing ever will (see [`Simulation::stalled`]).
+    /// A whole epoch passed without movement or termination (see [`Simulation::stalled`]).
     Stalled,
     /// Sequential scheduler: the configured `max_turns` have been taken.
     MaxTurns,
@@ -166,6 +165,19 @@ struct RoundSnapshot {
     colors: Vec<u8>,
 }
 
+/// Async fat-body stall detection follows completed cycles, including arrivals.
+struct AsyncEpoch {
+    seen: Vec<bool>,
+    unseen: usize,
+    progress: bool,
+    // At rest, repeated configurations can reveal oscillation caused by
+    // disks moving in and out of one another's view.
+    recent: Option<std::collections::VecDeque<Vec<Point>>>,
+    recurring: u8,
+}
+
+const ASYNC_RECURRENCE_WINDOW: usize = 4;
+
 pub struct Simulation {
     model: Model,
     rigid: bool,
@@ -181,6 +193,7 @@ pub struct Simulation {
     /// ever change.
     stall_check: bool,
     stalled: bool,
+    async_epoch: Option<AsyncEpoch>,
     max_turns: Option<u64>,
     turn_limit: bool,
     algorithms: Vec<Box<dyn Algorithm>>,
@@ -192,6 +205,10 @@ pub struct Simulation {
     events: u64,
     ticks: u64,
     view: View,
+    view_order: Vec<usize>,
+    ordered_view: View,
+    ids: IdModel,
+    last_visible: Option<Vec<Vec<u32>>>,
     scratch: Scratch,
     /// `None` unless the scheduler is sequential.
     turns: Option<Turns>,
@@ -212,6 +229,7 @@ pub struct Simulation {
     compass: Vec<f64>,
     compass_error: f64,
     compass_static: bool,
+    one_axis_frames: Vec<LocalFrame>,
     obstructed: bool,
     robot_radius: f64,
     positions: Vec<Point>,
@@ -263,7 +281,7 @@ impl Simulation {
         let mut robots = Robots::new(&positions, config.robot_speeds);
         for (i, label) in robots.label.iter_mut().enumerate() {
             *label = match config.ids {
-                IdModel::Anonymous => None,
+                IdModel::Anonymous | IdModel::Legacy => None,
                 IdModel::Homonymous => Some(robot_id_u32(i % 2)),
                 IdModel::Unique => Some(robot_id_u32(i)),
             };
@@ -326,6 +344,12 @@ impl Simulation {
             kind: EventKind::Visualize,
         });
 
+        // A silent epoch proves a stall only for deterministic robots.
+        let stall_check = config.num_of_faults == 0
+            && config.memory_model == MemoryModel::Oblivious
+            && !matches!(config.view_model, ViewModel::AdversarialDefected { .. })
+            && config.schedule_end != ScheduleEnd::Await
+            && !plan.algorithms.iter().any(|a| a.randomized());
         let mut sim = Self {
             model,
             rigid: config.rigid_movement,
@@ -337,13 +361,25 @@ impl Simulation {
             delta: config.delta,
             stop: config.stop_policy,
             stop_fraction: config.stop_fraction,
-            // A silent epoch proves a stall only for deterministic robots.
-            stall_check: config.num_of_faults == 0
-                && config.memory_model == MemoryModel::Oblivious
-                && !matches!(config.view_model, ViewModel::AdversarialDefected { .. })
-                && config.rounds.is_none()
-                && !plan.algorithms.iter().any(|a| a.randomized()),
+            stall_check,
             stalled: false,
+            async_epoch: (stall_check
+                && !sequential
+                && !in_rounds
+                && config.body_model == BodyModel::Fat
+                && (config.frames == Frames::Global
+                    || config.frames == Frames::OneAxis && config.one_axis_static
+                    || config.frames == Frames::Compass && config.compass_static))
+                .then(|| AsyncEpoch {
+                    seen: vec![false; n],
+                    unseen: live,
+                    progress: false,
+                    recent: (config.rigid_movement
+                        || config.delta.is_none()
+                        || config.stop_policy != StopPolicy::Random)
+                        .then(std::collections::VecDeque::new),
+                    recurring: 0,
+                }),
             max_turns: config.max_turns,
             turn_limit: false,
             algorithms: plan.algorithms,
@@ -355,6 +391,10 @@ impl Simulation {
             events: 0,
             ticks: 0,
             view: View::default(),
+            view_order: Vec::new(),
+            ordered_view: View::default(),
+            ids: config.ids,
+            last_visible: None,
             scratch: Scratch::default(),
             turns: sequential.then(|| Turns {
                 order: config.activation_order,
@@ -413,7 +453,8 @@ impl Simulation {
             compass: Vec::new(),
             compass_error: config.compass_error.to_radians(),
             compass_static: config.compass_static,
-            obstructed: config.obstructed_visibility,
+            one_axis_frames: Vec::new(),
+            obstructed: config.obstructed_visibility || config.body_model == BodyModel::Fat,
             robot_radius: config.robot_radius,
             positions: Vec::new(),
             body_model: config.body_model,
@@ -433,6 +474,12 @@ impl Simulation {
         if sim.frames == Frames::Compass {
             let phi = sim.compass_error;
             sim.compass = (0..n).map(|_| sim.frame_rng.uniform(-phi, phi)).collect();
+        }
+        if sim.frames == Frames::OneAxis && config.one_axis_static {
+            sim.one_axis_frames = positions
+                .iter()
+                .map(|&p| LocalFrame::one_axis(p, &mut sim.frame_rng))
+                .collect();
         }
         if sequential {
             sim.next_turn(0.0);
@@ -614,8 +661,8 @@ impl Simulation {
         self.ticks
     }
 
-    /// Sequential scheduler: a whole epoch passed without any robot moving or
-    /// terminating (only checked without faults), so the run can never change.
+    /// Sequential, round-based, or fat-body async: a whole deterministic
+    /// epoch passed without any robot moving or terminating.
     /// `advance` then returns [`StopReason::Stalled`].
     #[must_use]
     pub fn stalled(&self) -> bool {
@@ -836,19 +883,77 @@ impl Simulation {
             EventKind::Visualize => StepOutcome::Ignored,
         };
 
-        if matches!(outcome, StepOutcome::Moved | StepOutcome::Terminated) {
-            if let Some(turns) = self.turns.as_mut() {
-                turns.progress = true;
-            }
-            if let Some(rounds) = self.rounds.as_mut() {
-                rounds.progress = true;
-            }
+        if outcome == StepOutcome::Terminated || outcome == StepOutcome::Frozen {
+            self.finish_async_cycle(i, outcome == StepOutcome::Terminated);
         }
         if self.rounds.as_ref().is_none_or(|r| r.pending == 0) && self.globally_terminated() {
             self.ended = true;
             return info(StepOutcome::Ended);
         }
         info(outcome)
+    }
+
+    fn finish_async_cycle(&mut self, i: usize, terminated: bool) {
+        let Some(epoch) = &mut self.async_epoch else {
+            return;
+        };
+        epoch.progress |= terminated;
+        if terminated {
+            if let Some(recent) = &mut epoch.recent {
+                recent.clear();
+            }
+            epoch.recurring = 0;
+        }
+        if !epoch.seen[i] {
+            epoch.seen[i] = true;
+            epoch.unseen -= 1;
+        }
+        // A robot that already looked may have started another move. Only
+        // compare complete stationary configurations.
+        if epoch.unseen != 0 || self.robots.start_time.iter().any(Option::is_some) {
+            return;
+        }
+        if !epoch.progress {
+            self.stalled = true;
+            return;
+        }
+        if let Some(recent) = &mut epoch.recent {
+            let pos = &self.robots.pos;
+            let repeated = recent.iter().any(|previous| {
+                previous
+                    .iter()
+                    .zip(pos)
+                    .all(|(&a, &b)| dist(a, b) < self.model.eps)
+            });
+            epoch.recurring = if repeated { epoch.recurring + 1 } else { 0 };
+            if usize::from(epoch.recurring) == ASYNC_RECURRENCE_WINDOW {
+                self.stalled = true;
+                return;
+            }
+            if recent.len() == ASYNC_RECURRENCE_WINDOW {
+                recent.pop_front();
+            }
+            recent.push_back(pos.clone());
+        }
+        for (seen, &terminated) in epoch.seen.iter_mut().zip(&self.robots.terminated) {
+            *seen = terminated;
+        }
+        epoch.unseen = self.robots.terminated.iter().filter(|&&done| !done).count();
+        epoch.progress = false;
+    }
+
+    /// Record the actual Look's visible simulator IDs for tracing. Full views
+    /// can cost quadratic space, so consumers explicitly enable recording.
+    pub fn record_look_visibility(&mut self) {
+        self.last_visible = Some(vec![Vec::new(); self.robots.len()]);
+    }
+
+    /// Simulator IDs retained by robot `i`'s last actual Look, excluding itself.
+    #[must_use]
+    pub fn last_look_visible(&self, i: usize) -> &[u32] {
+        self.last_visible
+            .as_ref()
+            .map_or(&[], |visible| &visible[i])
     }
 
     /// Current view classification for the inspector. Codes: 0 out of range,
@@ -921,10 +1026,11 @@ impl Simulation {
         let mut me_index = 0;
         for j in 0..r.len() {
             let p = r.position_at(j, t, eps);
-            if j != i && !(unlimited || dist(me, p) <= visibility) {
+            let shares_point = self.view_model != ViewModel::Full && dist(me, p) <= eps;
+            if j != i && !shares_point && !unlimited && dist(me, p) > visibility {
                 continue;
             }
-            if j != i && self.obstructed && self.hidden(i, me, j, p) {
+            if j != i && !shares_point && self.obstructed && self.hidden(i, me, j, p) {
                 if inspect {
                     self.sight[j] = 2;
                 }
@@ -959,18 +1065,43 @@ impl Simulation {
                 );
             }
         }
-        let max_dropped = match self.view_model {
+        let (max_dropped, k_seen) = match self.view_model {
             ViewModel::Full => return me_index,
-            ViewModel::PointsDefected { max_dropped }
-            | ViewModel::DistanceDefected { max_dropped }
-            | ViewModel::AdversarialDefected { max_dropped } => max_dropped,
-        }
-        .min(self.view.len() - 1);
-        if max_dropped == 0 {
-            return me_index;
+            ViewModel::PointsDefected {
+                max_dropped,
+                k_seen,
+            }
+            | ViewModel::DistanceDefected {
+                max_dropped,
+                k_seen,
+            }
+            | ViewModel::AdversarialDefected {
+                max_dropped,
+                k_seen,
+            } => (max_dropped, k_seen),
+        };
+
+        let mut keep = vec![true; self.view.len()];
+        let mut order: Vec<_> = (0..self.view.len())
+            .filter(|&k| dist(me, self.view.pos[k]) > eps)
+            .collect();
+        order.sort_unstable_by(|&a, &b| self.view.compare_entries(a, b));
+        if matches!(self.view_model, ViewModel::PointsDefected { .. }) {
+            let positions: Vec<_> = order.iter().map(|&k| self.view.pos[k]).collect();
+            let (_, _, groups) = crate::occupancy::occupancy(&positions, eps);
+            let mut next_group = 0;
+            let mut groups = groups.into_iter();
+            order.retain(|&entry| {
+                if groups.next().unwrap() == next_group {
+                    next_group += 1;
+                    true
+                } else {
+                    keep[entry] = false;
+                    false
+                }
+            });
         }
 
-        let mut order: Vec<_> = (0..self.view.len()).filter(|&k| k != me_index).collect();
         if matches!(self.view_model, ViewModel::AdversarialDefected { .. }) {
             let seed =
                 self.view_seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.looks[i];
@@ -987,11 +1118,15 @@ impl Simulation {
                 }
             });
         }
-        let mut keep = vec![true; self.view.len()];
-        for &k in &order[..max_dropped] {
+        let drops = max_dropped.min(order.len().saturating_sub(k_seen));
+        for &k in &order[..drops] {
             keep[k] = false;
-            if inspect {
-                self.sight[self.view.id[k] as usize] = 3;
+        }
+        if inspect {
+            for (&id, &keep) in self.view.id.iter().zip(&keep) {
+                if !keep {
+                    self.sight[id as usize] = 3;
+                }
             }
         }
         self.view.retain(&keep);
@@ -1003,6 +1138,18 @@ impl Simulation {
     /// the robot radius, or ε for point robots). Robots sharing `me` or `p`
     /// do not block. Uses `self.positions`.
     fn hidden(&self, i: usize, me: Point, j: usize, p: Point) -> bool {
+        if self.body_model == BodyModel::Fat {
+            return crate::body::disks_hidden(
+                me,
+                p,
+                self.robot_radius,
+                self.positions
+                    .iter()
+                    .enumerate()
+                    .filter(|&(k, _)| k != i && k != j)
+                    .map(|(_, &p)| p),
+            );
+        }
         let block = self.robot_radius.max(self.model.eps);
         let (dx, dy) = (p.x - me.x, p.y - me.y);
         let length2 = dx * dx + dy * dy;
@@ -1022,6 +1169,15 @@ impl Simulation {
         })
     }
 
+    fn order_view(&mut self, me_index: usize) -> usize {
+        if matches!(self.ids, IdModel::Unique | IdModel::Legacy) {
+            me_index
+        } else {
+            self.view
+                .canonicalize(me_index, &mut self.view_order, &mut self.ordered_view)
+        }
+    }
+
     /// Runs `f` on robot `i`'s Look of the view just built, in its own frame
     /// when frames are on; returns its result and that frame (`None` for
     /// global coordinates).
@@ -1033,10 +1189,16 @@ impl Simulation {
         frame_rng: &mut Rng,
         f: impl FnOnce(&dyn Algorithm, &Look<'_>, &mut Scratch) -> R,
     ) -> (R, Option<LocalFrame>) {
-        let algorithm = self.algorithms[usize::from(self.robots.algo[i])].as_ref();
+        let algo = usize::from(self.robots.algo[i]);
         if self.frames == Frames::Global {
+            let me_index = self.order_view(me_index);
+            let algorithm = self.algorithms[algo].as_ref();
             let look = Look {
-                me: robot_id_u32(i),
+                me: if algorithm.legacy_identity() {
+                    robot_id_u32(i)
+                } else {
+                    self.view.id[me_index]
+                },
                 me_index,
                 position,
                 view: &self.view,
@@ -1060,7 +1222,13 @@ impl Simulation {
                 reflect: false,
             }
         } else if self.frames == Frames::OneAxis {
-            LocalFrame::one_axis(position, frame_rng)
+            self.one_axis_frames.get(i).map_or_else(
+                || LocalFrame::one_axis(position, frame_rng),
+                |&frame| LocalFrame {
+                    origin: position,
+                    ..frame
+                },
+            )
         } else {
             LocalFrame::random(position, frame_rng, self.frames == Frames::Rotated)
         };
@@ -1076,8 +1244,14 @@ impl Simulation {
             height_bound: None,
             ..self.model
         };
+        let me_index = self.order_view(me_index);
+        let algorithm = self.algorithms[algo].as_ref();
         let look = Look {
-            me: robot_id_u32(i),
+            me: if algorithm.legacy_identity() {
+                robot_id_u32(i)
+            } else {
+                self.view.id[me_index]
+            },
             me_index,
             position: Point::new(0.0, 0.0),
             view: &self.view,
@@ -1164,6 +1338,10 @@ impl Simulation {
     fn decide(&mut self, i: usize, t: f64) {
         let me_index = self.build_view(i, t);
         self.looks[i] = self.looks[i].wrapping_add(1);
+        if let Some(visible) = self.last_visible.as_mut() {
+            visible[i].clear();
+            visible[i].extend(self.view.id.iter().copied().filter(|&j| j as usize != i));
+        }
         let mobility_blocked = self.mobility_blocked(i, t);
         let r = &mut self.robots;
         r.state[i] = RobotState::Look;
@@ -1187,6 +1365,10 @@ impl Simulation {
                 position.x + reach * libm::cos(angle),
                 position.y + reach * libm::sin(angle),
             ));
+            if self.light_palette_size > 1 {
+                r.color[i] =
+                    u8::try_from(self.rng.index(usize::from(self.light_palette_size))).unwrap_or(0);
+            }
             r.frozen[i] = false;
             r.terminated[i] = false;
         } else {
@@ -1200,7 +1382,7 @@ impl Simulation {
             if active <= 1
                 && alone_stops
                 && self.memory_model == MemoryModel::Oblivious
-                && r.fault[i] != FaultKind::Mobility
+                && !mobility_blocked
                 && self.view_model == ViewModel::Full
             {
                 r.frozen[i] = true;
@@ -1209,8 +1391,14 @@ impl Simulation {
             } else {
                 let (decision, frame) = if self.frames == Frames::Global {
                     // The common case, as the original computes it.
+                    let me_index = self.order_view(me_index);
+                    let algorithm = &self.algorithms[usize::from(self.robots.algo[i])];
                     let look = Look {
-                        me: robot_id_u32(i),
+                        me: if algorithm.legacy_identity() {
+                            robot_id_u32(i)
+                        } else {
+                            self.view.id[me_index]
+                        },
                         me_index,
                         position,
                         view: &self.view,
@@ -1218,7 +1406,6 @@ impl Simulation {
                         memory_model: self.memory_model,
                         light_palette_size: self.light_palette_size,
                     };
-                    let algorithm = &self.algorithms[usize::from(self.robots.algo[i])];
                     let d = algorithm.compute(&look, &mut self.rng, &mut self.scratch);
                     (d, None)
                 } else {
@@ -1273,6 +1460,7 @@ impl Simulation {
             return StepOutcome::Crashed;
         }
         if r.terminated[i] {
+            self.mark_progress();
             if self.turns.is_some() {
                 self.next_turn(t);
             }
@@ -1308,7 +1496,7 @@ impl Simulation {
                 2.0 * self.robot_radius,
                 goal,
             );
-            if goal == self.robots.pos[i] {
+            if dist(goal, self.robots.pos[i]) < self.model.eps {
                 self.robots.frozen[i] = true;
                 self.wait(i, t);
                 self.schedule_activation(t, i);
@@ -1334,12 +1522,22 @@ impl Simulation {
             self.schedule_activation(t, i);
             StepOutcome::Frozen
         } else {
+            self.mark_progress();
             self.queue.push(Event {
                 time: arrival,
                 robot: robot_id(i),
                 kind: EventKind::Wait,
             });
             StepOutcome::Moved
+        }
+    }
+
+    fn mark_progress(&mut self) {
+        if let Some(turns) = self.turns.as_mut() {
+            turns.progress = true;
+        }
+        if let Some(rounds) = self.rounds.as_mut() {
+            rounds.progress = true;
         }
     }
 
@@ -1386,14 +1584,21 @@ impl Simulation {
             _ => None,
         };
         let end = snap_to_target.unwrap_or_else(|| r.position_at(i, t, eps));
-        if moving && r.start_time[i].is_some() {
-            r.travelled[i] += dist(r.start_pos[i], end);
-        }
+        let moved = moving && r.start_time[i].is_some();
+        let distance = if moved {
+            dist(r.start_pos[i], end)
+        } else {
+            0.0
+        };
+        r.travelled[i] += distance;
         r.pos[i] = end;
         r.start_time[i] = None;
         r.stop[i] = None;
         r.state[i] = RobotState::Wait;
         r.set_light(i, Light::Green, t);
+        if let Some(epoch) = self.async_epoch.as_mut() {
+            epoch.progress |= distance >= eps;
+        }
     }
 
     /// `Scheduler.generate_event`: the random delay is drawn even when a

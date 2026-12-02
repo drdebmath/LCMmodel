@@ -55,6 +55,7 @@ export class SimClient {
         // overwrite the new one, or mark it ended.
         if (data.run !== this.run) break;
         this.pending = false;
+        if (data.labels === undefined && this.current?.run === data.run) data.labels = this.current.labels;
         if (this.current) this.recycle = Object.fromEntries(ARRAYS.map((k) => [k, this.current[k]]));
         // World position of robot i: the frame holds offsets from (originX, originY), see lcm-core's Frame.
         data.x = (i) => data.originX + data.xy[2 * i];

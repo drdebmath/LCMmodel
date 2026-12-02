@@ -8,8 +8,8 @@ use std::rc::Rc;
 use lcm_core::geom::dist;
 use lcm_core::Rng;
 use lcm_core::{
-    Algorithm, Budget, Decision, Frames, Look, OverlayUpdate, Plan, Point, SchedulerKind, Scratch,
-    SimConfig, Simulation, StopPolicy, StopReason,
+    Algorithm, Budget, Decision, Frames, IdModel, Look, OverlayUpdate, Plan, Point, SchedulerKind,
+    Scratch, SimConfig, Simulation, StopPolicy, StopReason,
 };
 
 /// What one Look contained.
@@ -67,6 +67,7 @@ fn recorded(frames: Frames, scheduler: SchedulerKind) -> Vec<Seen> {
         initial_positions: Some(START.to_vec()),
         visibility_radius: Some(1000.0),
         frames,
+        ids: IdModel::Unique,
         scheduler,
         compass_error: 30.0,
         compass_static: false,

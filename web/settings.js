@@ -105,7 +105,7 @@ export const SETTINGS = [
 
   { key: "body_model", group: "movement", label: "Body", kind: "select", value: "point",
     options: [["point", "Point"], ["fat", "Disk"]],
-    hint: "Disks stop before contact. Start with at least two radii between robot centres." },
+    hint: "Disks block sight and stop before contact. Start with at least two radii between robot centres." },
   { key: "body_radius", group: "movement", parent: "body_model", label: "Disk radius", kind: "range", min: 0.5, max: 20, step: 0.5, value: 5, local: true,
     showIf: (v) => v.body_model === "fat" },
   { key: "robot_speeds", group: "movement", label: "Speed", kind: "range", min: 0.1, max: 10, step: 0.1, value: 1,
@@ -123,25 +123,32 @@ export const SETTINGS = [
     showIf: (v) => !v.rigid_movement && v.delta > 0 && v.stop_policy === "fraction",
     hint: "How far along its way a stopped robot gets (never less than δ)." },
   { key: "unlimited_visibility", group: "visibility", label: "Unlimited visibility", kind: "switch", value: true, local: true,
-    hint: "Every robot sees every other robot." },
+    hint: "Sight has no distance limit. Robots can still block the view." },
   { key: "visibility_radius", group: "visibility", parent: "unlimited_visibility", label: "Radius", kind: "range", min: 10, max: 1000, step: 10, value: 150,
     showIf: (v) => !v.unlimited_visibility, hint: "How far a robot can see." },
   { key: "obstructed_visibility", group: "visibility", label: "Robots block the view", kind: "switch", value: false,
+    showIf: (v) => v.body_model !== "fat",
     hint: "A robot does not see robots hidden behind another one (obstructed visibility)." },
   { key: "robot_radius", group: "visibility", parent: "obstructed_visibility", label: "Robot radius", kind: "range", min: 0, max: 20, step: 0.5, value: 0,
     showIf: (v) => v.obstructed_visibility && v.body_model === "point",
     hint: "Robots block the view as discs of this radius. 0: points, which block only robots exactly in line behind them." },
   { key: "view_model", group: "visibility", label: "View", kind: "select", value: "full", local: true,
-    options: [["full", "Full view"], ["points_defected", "Drop nearest"], ["distance_defected", "Drop farthest"], ["adversarial_defected", "Drop a seeded subset"]] },
-  { key: "max_dropped", group: "visibility", parent: "view_model", label: "Robots to drop", kind: "number", min: 0, max: 10000, value: 1, local: true,
-    showIf: (v) => v.view_model !== "full", hint: "At most this many robots are removed from each Look. The robot always sees itself." },
+    options: [["full", "Full view"], ["points_defected", "Drop nearest occupied points"], ["distance_defected", "Drop farthest"], ["adversarial_defected", "Drop a seeded subset"]] },
+  { key: "max_dropped", group: "visibility", parent: "view_model", label: (v) => v.view_model === "points_defected" ? "Maximum points to drop" : "Maximum robots to drop", kind: "number", min: 0, max: 10000, value: 1, local: true,
+    showIf: (v) => v.view_model !== "full", hint: "The maximum removed from each Look. Robots at the observer’s own point always stay." },
+  { key: "k_seen", group: "visibility", parent: "view_model", label: "Minimum neighbours kept", kind: "number", min: 1, max: 100000, value: 1, local: true,
+    showIf: (v) => v.view_model !== "full", hint: "How many visible neighbours to retain if available. The nearest-point model counts distinct points and disables multiplicity detection." },
   { key: "multiplicity", group: "visibility", label: "Multiplicity detection", kind: "select", value: "weak",
     options: [["none", "None: a shared point looks like any other"], ["local", "Local: only whether its own point is shared"], ["weak", "Weak: one robot, or more than one"], ["strong", "Strong: how many robots"]],
+    showIf: (v) => v.view_model !== "points_defected",
     hint: "What a robot can tell about a point several robots share." },
   { key: "frames", group: "frames", label: "Robots' axes", kind: "select", value: "global",
     options: [["global", "Shared: everyone uses the global axes"], ["rotated", "Own axes, turned and scaled at each look"],
       ["disoriented", "Disoriented: own axes, unit and handedness"], ["one_axis", "Shared +X, private scale and handedness"], ["compass", "Unreliable compass"]],
     hint: "What a robot knows about directions." },
+  { key: "one_axis_static", group: "frames", parent: "frames", label: "Fixed one-axis frames", kind: "switch", value: true,
+    showIf: (v) => v.frames === "one_axis",
+    hint: "On: each robot keeps its own scale and handedness. Off: it draws both again at each Look." },
   { key: "compass_error", group: "frames", parent: "frames", label: "Compass error °", kind: "range", min: 0, max: 180, step: 1, value: 0,
     showIf: (v) => v.frames === "compass",
     hint: "The most a robot's north can be off the true north, either way." },
@@ -353,9 +360,13 @@ export function buildSettings(root, onChange, info = null) {
 /** SimConfig for the core from the panel's values plus the chosen algorithm. */
 export function readConfig(values, algorithm, customPoints = []) {
   const config = { algorithm, ...readValues(SCHEMA, values) };
-  if (values.body_model === "fat") config.robot_radius = values.body_radius;
+  if (values.body_model === "fat") {
+    config.robot_radius = values.body_radius;
+    config.obstructed_visibility = true;
+  }
+  if (values.view_model === "points_defected") config.multiplicity = "none";
   config.mobility_fault_until = values.fault_type === "mobility" && values.mobility_fault_until > 0 ? values.mobility_fault_until : null;
-  config.view_model = values.view_model === "full" ? { kind: "full" } : { kind: values.view_model, max_dropped: values.max_dropped };
+  config.view_model = values.view_model === "full" ? { kind: "full" } : { kind: values.view_model, max_dropped: values.max_dropped, k_seen: values.k_seen };
   config.visibility_radius = values.unlimited_visibility ? null : values.visibility_radius;
   config.delta = !values.rigid_movement && values.delta > 0 ? values.delta : null;
   config.max_turns = values.scheduler === "sequential" && values.max_turns > 0 ? values.max_turns : null;

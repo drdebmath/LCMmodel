@@ -47,6 +47,14 @@ const CARDS = {
       "Larger values come closer to plain asynchronous timing.")],
   }),
 
+  ssync_policy: (v) => ({
+    title: "Selecting robots for each SSYNC round",
+    paras: [p(v.ssync_policy === "adversarial"
+      ? "This fixed policy activates all robots due at the fairness bound, or just the lowest-index live robot if nobody is due. Explicit rounds take precedence."
+      : v.ssync_policy === "round_robin" ? "One live robot acts per round, in index order."
+      : "Robots are drawn independently, and overdue robots are always included.")],
+  }),
+
   ssync_probability: (v) => ({
     title: `Each robot is active in a round with chance ${v.ssync_probability}`,
     paras: [p("Small values give rounds of few robots; 1 makes every round a full (FSYNC) round.",
@@ -200,7 +208,10 @@ const CARDS = {
       "If the robots are not one connected network at the start, no algorithm can gather them all.")],
   }),
 
-  obstructed_visibility: (v) => (v.obstructed_visibility ? {
+  obstructed_visibility: (v) => (v.body_model === "fat" ? {
+    title: "Opaque disk bodies",
+    paras: [p("Two robots see each other when a segment between their disk boundaries clears every other disk.")],
+  } : v.obstructed_visibility ? {
     title: "Robots block the view",
     paras: [p("A robot between two others hides them from each other.",
       "Each look then costs time proportional to n², so keep the swarm to a few hundred.")],

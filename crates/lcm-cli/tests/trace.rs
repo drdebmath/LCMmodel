@@ -247,3 +247,40 @@ fn ring_cli_follows_the_requested_round_robin_permutation() {
     }
     assert_eq!(summary["turns"].as_u64().unwrap() as usize, lines.len() - 1);
 }
+
+#[test]
+fn trace_uses_the_filtered_look_and_reports_robot_attributes() {
+    let json = r#"{"num_of_robots":5,"initial_positions":[[0,0],[5,0],[10,0],[0,12],[0,-5]],
+        "body_model":"fat","robot_radius":1,"view_model":{"kind":"distance_defected","max_dropped":1},
+        "scheduler":"ssync","rounds":[[0]],"max_rounds":1,"memory_model":"lights","ids":"homonymous",
+        "num_of_faults":5,"fault_type":"mobility"}"#;
+    let (_, text) = run_traced(json, "filtered.jsonl", &[]);
+    let rows = records(&text);
+    assert_eq!(rows[0]["visible"], serde_json::json!([1, 4]));
+    assert_eq!(rows[0]["color"], 0);
+    assert_eq!(rows[0]["label"], 0);
+    assert_eq!(rows[0]["mobility_blocked"], true);
+
+    let (_, csv) = run_traced(json, "filtered.csv", &[]);
+    let mut lines = csv.lines();
+    let header = lines.next().unwrap().split(',');
+    let cells = lines.next().unwrap().split(',');
+    let columns: std::collections::HashMap<_, _> = header.zip(cells).collect();
+    assert_eq!(columns["visible"], "1 4");
+    assert_eq!(columns["color"], "0");
+    assert_eq!(columns["label"], "0");
+    assert_eq!(columns["mobility_blocked"], "true");
+}
+
+#[test]
+fn config_errors_only_name_the_file() {
+    let bad = config("invalid.json", "{");
+    let missing = scratch("missing.json");
+    for path in [bad, missing] {
+        let out = lcm(&["run", path.to_str().unwrap()]);
+        assert!(!out.status.success());
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.starts_with(path.file_name().unwrap().to_str().unwrap()));
+        assert!(!error.contains(path.parent().unwrap().to_str().unwrap()));
+    }
+}

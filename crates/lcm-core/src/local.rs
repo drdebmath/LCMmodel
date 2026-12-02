@@ -41,7 +41,7 @@ impl LocalFrame {
         }
     }
 
-    /// Positive x is shared; y may be mirrored independently at each Look.
+    /// Positive x is shared; the robot gets a private scale and handedness.
     pub fn one_axis(origin: Point, rng: &mut Rng) -> Self {
         Self {
             origin,

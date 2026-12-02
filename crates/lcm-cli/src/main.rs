@@ -34,6 +34,14 @@ fn build(config: &SimConfig) -> Result<Simulation, String> {
     lcm_algorithms::simulation(config).map_err(|e| e.to_string())
 }
 
+fn read_config<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, String> {
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| "config".into(), std::ffi::OsStr::to_string_lossy);
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let path = args.first().ok_or("run needs a config file")?;
     let trace_path = match args.iter().position(|a| a == "--trace") {
@@ -41,16 +49,15 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(i) => Some(args.get(i + 1).ok_or("--trace needs a file name")?),
     };
     let ticks = args.iter().any(|a| a == "--ticks");
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let config: SimConfig = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    let config: SimConfig = read_config(path)?;
     let mut sim = build(&config)?;
     let start = Instant::now();
     let mut traced = 0u64;
     let reason = if let Some(trace_path) = trace_path {
+        sim.record_look_visibility();
         let file = std::fs::File::create(trace_path).map_err(|e| format!("{trace_path}: {e}"))?;
         let mut out = std::io::BufWriter::new(file);
         let csv = trace_path.to_ascii_lowercase().ends_with(".csv");
-        let visibility = config.visibility_radius.unwrap_or(f64::INFINITY);
         if csv {
             let round_header = if sim.in_rounds() { ",round" } else { "" };
             writeln!(out, "{CSV_HEADER}{round_header}")
@@ -65,7 +72,7 @@ fn run(args: &[String]) -> Result<(), String> {
             if info.robot < 0 && !ticks {
                 continue;
             }
-            let record = Record::new(&sim, &info, visibility, round);
+            let record = Record::new(&sim, &info, round);
             let line = if csv { record.csv() } else { record.json() };
             writeln!(out, "{line}").map_err(|e| format!("{trace_path}: {e}"))?;
             traced += 1;
@@ -99,7 +106,7 @@ fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-const CSV_HEADER: &str = "event,time,robot,kind,outcome,x,y,target_x,target_y,circle_x,circle_y,circle_r,visible,state,frozen,terminated,turn,epoch";
+const CSV_HEADER: &str = "event,time,robot,kind,outcome,x,y,target_x,target_y,circle_x,circle_y,circle_r,visible,state,frozen,terminated,turn,epoch,color,label,mobility_blocked";
 
 /// What one handled event did, for the trace.
 struct Record {
@@ -111,8 +118,11 @@ struct Record {
     position: Option<[f64; 2]>,
     target: Option<[f64; 2]>,
     circle: Option<[f64; 3]>,
-    /// Robots in sight at a Look (not itself, not crashed); `None` for other events.
-    visible: Option<Vec<usize>>,
+    /// Robots retained by an actual Look, excluding the observer.
+    visible: Option<Vec<u32>>,
+    color: Option<u8>,
+    label: Option<u32>,
+    mobility_blocked: Option<bool>,
     state: &'static str,
     frozen: bool,
     terminated: bool,
@@ -122,7 +132,7 @@ struct Record {
 }
 
 impl Record {
-    fn new(sim: &Simulation, info: &StepInfo, visibility: f64, round: Option<u64>) -> Self {
+    fn new(sim: &Simulation, info: &StepInfo, round: Option<u64>) -> Self {
         let kind = match info.kind {
             Some(EventKind::Look) => "look",
             Some(EventKind::Wait) => "arrive",
@@ -152,6 +162,9 @@ impl Record {
             target: None,
             circle: None,
             visible: None,
+            color: None,
+            label: None,
+            mobility_blocked: None,
             state: "",
             frozen: false,
             terminated: false,
@@ -177,17 +190,12 @@ impl Record {
         };
         record.frozen = robots.frozen[i];
         record.terminated = robots.terminated[i];
-        if info.kind == Some(EventKind::Look) {
-            let me = robots.pos[i];
-            record.visible = Some(
-                (0..robots.len())
-                    .filter(|&j| {
-                        j != i
-                            && robots.state[j] != RobotState::Crash
-                            && lcm_core::geom::dist(me, sim.position_at(j, info.time)) <= visibility
-                    })
-                    .collect(),
-            );
+        record.color =
+            (sim.memory_model() != lcm_core::MemoryModel::Oblivious).then_some(robots.color[i]);
+        record.label = robots.label[i];
+        record.mobility_blocked = Some(sim.mobility_blocked(i, info.time));
+        if info.kind == Some(EventKind::Look) && info.outcome != StepOutcome::Ignored {
+            record.visible = Some(sim.last_look_visible(i).to_vec());
         }
         record
     }
@@ -213,6 +221,9 @@ impl Record {
             fields.push(("state", j(&self.state)));
             fields.push(("frozen", j(&self.frozen)));
             fields.push(("terminated", j(&self.terminated)));
+            fields.push(("color", j(&self.color)));
+            fields.push(("label", j(&self.label)));
+            fields.push(("mobility_blocked", j(&self.mobility_blocked)));
         }
         if self.turn > 0 || self.epoch > 0 {
             fields.push(("turn", j(&self.turn)));
@@ -263,8 +274,16 @@ impl Record {
             self.turn,
             self.epoch
         );
+        use std::fmt::Write as _;
+        let _ = write!(
+            row,
+            ",{},{},{}",
+            self.color.map_or_else(String::new, |c| c.to_string()),
+            self.label.map_or_else(String::new, |l| l.to_string()),
+            self.mobility_blocked
+                .map_or_else(String::new, |b| b.to_string()),
+        );
         if let Some(round) = self.round {
-            use std::fmt::Write as _;
             let _ = write!(row, ",{round}");
         }
         row
@@ -342,9 +361,7 @@ fn ring(args: &[String]) -> Result<(), String> {
         .first()
         .filter(|a| !a.starts_with("--"))
         .ok_or("usage: lcm ring <config.json> [--trace]")?;
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let config: lcm_ring::RingConfig =
-        serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    let config: lcm_ring::RingConfig = read_config(path)?;
     let unsolvable = lcm_ring::unsolvable(&config);
     let mut sim = lcm_ring::RingSim::new(&config)?;
     let turns = sim.run();

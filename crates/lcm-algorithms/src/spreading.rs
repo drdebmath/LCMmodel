@@ -112,8 +112,9 @@ impl Algorithm for Spreading {
             let (mut dx, mut dy) = (me.x - n.x, me.y - n.y);
             let mut d = libm::hypot(dx, dy);
             if d < 1e-9 {
-                // Exactly coincident: an id-based nudge.
-                let a = f64::from(look.me % 12) * (std::f64::consts::PI / 6.0);
+                // Exactly coincident: use the robot’s label or its index in this Look.
+                let a = f64::from(look.own_label().unwrap_or(look.me) % 12)
+                    * (std::f64::consts::PI / 6.0);
                 (dx, dy, d) = (libm::cos(a), libm::sin(a), 1.0);
             }
             let step = sx.max(sy);

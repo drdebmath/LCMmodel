@@ -1362,6 +1362,11 @@ impl Algorithm for SqPatternFormation {
         KEY
     }
 
+    // The simulator uses the index to locate a robot's private compass.
+    fn legacy_identity(&self) -> bool {
+        true
+    }
+
     /// Look in the robot's own frame, Compute with [`destination`], and hand
     /// the destination back to the simulator in world coordinates for Move.
     /// Never terminates: robots stay put once formed, as the paper's do.

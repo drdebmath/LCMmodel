@@ -76,23 +76,24 @@ JSON form (serde, camelCase is **not** used; names match `main.js params()`):
 | `open_world` | bool | `true`: no world box, algorithms get no bounds. Default `false` (the original) |
 | `start` | object or null | a generated start (§4.3); null keeps the original start |
 | `scheduler` | string | `async` (the original, default); `sequential`: one robot at a time does a whole Look-Compute-Move while the rest stay still; `ssync`: rounds in which a non-empty subset of the robots looks at the same instant, computes and moves, the round ending once all of them have stopped; `fsync`: rounds in which every live robot is active; `kasync`: as `async`, but while one robot is in a cycle (its Look until the end of its move) no other robot starts more than `k_async` Looks (Kirkpatrick et al. 2024); a Look that would is put off until that cycle ends |
-| `ssync_policy` | string | `random` (default), `round_robin` (one live robot per round, in index order), or `adversarial` (activate the first live robot unless there are overdue robots, then activate all overdue robots). Explicit rounds take precedence. |
+| `ssync_policy` | string | `random` (default), `round_robin` (one live robot per round, in index order), or `adversarial` (fixed starve-to-bound schedule: activate all overdue robots, or the lowest-index live robot if nobody is overdue). Explicit rounds take precedence. |
 | `ssync_probability` | f64 | `ssync` with `random`: chance in (0, 1] that a live robot is active in a round (default 0.5). A round with nobody drawn activates one robot at random, so rounds are never empty |
-| `ssync_fairness` | u32 | `ssync` with `random` or `adversarial`: a robot left out of this many rounds in a row (≥ 1, default 4) is activated in the next one |
+| `ssync_fairness` | u32 | `ssync` with `random` or `adversarial`: a robot left out of this many rounds in a row (1 ..= 10 000, default 4) is activated in the next one |
 | `rounds` | list or null | `ssync` only: the robots of each round, in order (`[[0, 1], [2]]`), instead of random draws. Every round names at least one existing robot |
 | `max_rounds` | u64 or null | `ssync`/`fsync` only: stop after this many rounds (`advance` returns `MaxRounds`). null: no limit |
 | `k_async` | u32 | `kasync`: the bound k, at least 1 (default 1) |
 | `multiplicity` | string | what an algorithm reading `Look::occupied` (§7) can tell about points several robots share: `none` (only the set of occupied points), `weak` (default: one robot or more than one), `strong` (the number of robots), `local` (whether its own point holds more than one robot, nothing about other points; Kamei et al. 2011). The ported algorithms read the raw view and ignore it |
 | `frames` | string | the coordinate system each robot computes in (§7.1): `global` (default, the original), `rotated`, `disoriented`, `one_axis`, `compass` |
+| `one_axis_static` | bool | `frames` `one_axis`: true (default) fixes each robot’s private scale and handedness for the run. false redraws both at every Look. |
 | `compass_error` | f64 | `frames` `compass`: the largest deviation of a robot's north from the global north, in degrees, 0 ..= 180 (default 0) |
 | `compass_static` | bool | `frames` `compass`: true (default) draws one deviation per robot for the whole run; false draws a new one at every Look |
-| `obstructed_visibility` | bool | a robot does not see robots hidden behind another robot (default false) |
+| `obstructed_visibility` | bool | a robot does not see robots hidden behind another robot (default false for points, always enabled for fat bodies) |
 | `body_model` | string | `point` (default) or `fat` (physical disks). Fat starts with overlaps or stacked points are rejected. |
-| `robot_radius` | f64 | Physical radius for fat bodies (positive with finite diameter). Also used for line-of-sight obstruction for either body model. Default 0 gives point occlusion within ε. |
-| `view_model` | object | `{"kind":"full"}` (default), or one of `points_defected`, `distance_defected`, `adversarial_defected` with a nonnegative integer `max_dropped`. Applies after range and occlusion. |
+| `robot_radius` | f64 | Physical radius for fat bodies (positive with finite diameter). For point bodies with obstruction enabled, blocks the centre segment within this radius or ε, whichever is larger. Default 0. |
+| `view_model` | object | `{"kind":"full"}` (default), or one of `points_defected`, `distance_defected`, `adversarial_defected`. Optional `max_dropped` caps the number of drops (default 100 000). Optional `k_seen` is the minimum to retain when available (positive integer, default 1). `points_defected` counts occupied points and requires `multiplicity: "none"`. |
 | `memory_model` | string | `oblivious` (default), `fsta` (own colour only), `fcom` (others' colours only), or `lights` (own and others' colours). |
-| `light_palette_size` | u8 | 1 ..= 8, default 3. Colours are numbered from 0 to size − 1. Every robot starts with colour 0. |
-| `ids` | string | `anonymous` (default, no labels), `homonymous` (two alternating labels 0 and 1), or `unique` (label equals robot index). |
+| `light_palette_size` | u8 | 1 ..= 8, default 3. Colours are numbered from 0 to size − 1. Every robot starts with colour 0. A Byzantine robot with more than one colour draws a seeded random colour at every Look. |
+| `ids` | string | `anonymous` (no labels), `homonymous` (two alternating labels 0 and 1), `unique` (label equals robot index), or `legacy` (original traversal and identity, no visible labels). New UI runs and Rust defaults select `anonymous`. JSON files omitting `ids` use `legacy` for replay compatibility. |
 | `activation_order` | string | sequential only: `round_robin` (0, 1, …, n-1, default) or `random` (a fresh shuffle each epoch, from the seed). Every epoch gives each robot that is neither crashed nor terminated exactly one turn |
 | `delta` | f64 or null | non-rigid movement (`rigid_movement` false): a robot always covers at least `delta` along its way, or reaches its destination if that is nearer. null (default): a non-rigid robot still reaches its destination, as in the Python original |
 | `stop_policy` | string | where a robot is stopped once its destination is farther than `delta`: `delta` (exactly `delta`), `random` (default: uniform between `delta` and the destination, from the run's random stream), `fraction` (`stop_fraction` of the way, never less than `delta`) |
@@ -224,11 +225,17 @@ reserves its remaining segment, including its endpoint, through arrival.
 Concurrent departures reserve in event order (robot index breaks ties).
 This conservative rule can stop a robot before a crossing that would be clear
 with different timing. The collision cap applies even to rigid moves and can
-override the non-rigid minimum distance. Crashed robots still occupy space.
+override the non-rigid minimum distance. A clipped move shorter than ε
+freezes the robot in place. Crashed robots still occupy space.
+
+Fat bodies are opaque. Two disks in range see each other if there is a
+segment joining their boundaries that avoids every third disk. The core
+checks the common interval of possible sight lines over all directions and
+tests whether intervening disks cover every line.
 
 A robot affected by an active mobility fault still completes Look and Compute,
 publishes any valid colour update, and stays where it is. At or after
-`mobility_fault_until` a later activation can start a move normally.
+`mobility_fault_until` a later activation can move or terminate under the same rules as any other robot.
 
 ## 6. Driving a simulation
 
@@ -244,13 +251,17 @@ Rendering frequency never changes results. `max_events` / `max_time` apply
 the original simulator's checks: time is tested before each event, the event counter after
 it is incremented.
 
-`advance` also stops with `Stalled` under the sequential scheduler when a whole
-epoch passes in which no robot moved (a move of at least ε) or terminated.
-Robots are deterministic and the world did not change, so the next epoch would
-be the same and the run could never end. This is checked only without faults
-(an omission fault skips moves at random). It is what stops a run with
-`turn_gap` `none` whose robots never move: simulated time would not advance at
-all. The run is not `ended`; `sim.stalled()` is true.
+`advance` reports `Stalled` after a deterministic, fault-free epoch without
+movement or termination. This applies to sequential and round-based runs,
+including explicit repeating schedules, and to fat-body ASYNC and k-ASYNC
+runs with fixed frames. In async runs, an epoch tracks completed cycles and
+stalling also requires that no moves are in flight. With deterministic move
+limits, four consecutive idle epoch boundaries that each return within ε of
+a configuration from the preceding four epochs also report `Stalled`. This
+bounds oscillations in which disk motion repeatedly changes visibility.
+Live `await` schedules
+can continue receiving actions. The run reports the separate
+`sim.stalled()` flag.
 
 Likewise `MaxTurns` ends a sequential run that has taken `max_turns` turns
 (`sim.turn_limit_reached()`), and `MaxRounds` an SSYNC or FSYNC run that has
@@ -258,7 +269,10 @@ played `max_rounds` rounds; they say nothing about the algorithm, only that the
 budget ran out. A round limit takes effect after the final round completes,
 before requesting another explicit round. `lcm run` reports the number of
 rounds for synchronous runs and adds the event's round to their JSONL and CSV
-traces. `lcm ring` uses its own fixed round-robin permutation, configured with
+traces. Trace rows for robot events include `color`, `label`, and
+`mobility_blocked`. Actual Look rows include the simulator IDs retained by
+that Look, excluding the observer. The CLI enables this recording explicitly.
+`lcm ring` uses its own fixed round-robin permutation, configured with
 `order`. `AwaitingSchedule` is not an end: a `schedule_end` `await` list
 has run out, and the run carries on once `push_turn` or `push_round` adds more.
 
@@ -278,7 +292,7 @@ pub struct Look<'a> {
     pub me: u32,             // my robot id
     pub me_index: usize,     // my index inside `view`
     pub position: Point,     // my position ((0, 0) in a private frame, §7.1)
-    pub view: &'a View,      // visible robots, ID order, including me
+    pub view: &'a View,      // visible robots, including me
     pub model: &'a Model,    // ε, precision, visibility, world bounds, multiplicity model
     pub memory_model: MemoryModel,
     pub light_palette_size: u8, // 0 when oblivious
@@ -307,23 +321,30 @@ pub struct Decision {
 The view is a snapshot at the exact look time: moving robots are
 interpolated, never stale. Algorithms use `scratch` only for temporary values.
 `Look::own_color()` and `Look::own_label()` read the observer's entries. In
-anonymous or oblivious mode, the corresponding vector is empty. The legacy
-`me` and `view.id` simulator indices remain available to preserve the behaviour
-of existing algorithms. Observable labels are in `view.labels`.
+anonymous or oblivious mode, the corresponding vector is empty.
+Anonymous and homonymous views are ordered by local coordinates, with visible
+attributes breaking ties. Their `view.id` and `me` are positions in the current
+view and carry no identity across Looks. Unique and legacy views retain
+simulation index order for compatibility. Spreading uses the visible label
+or its Look-local entry for its coincident-point nudge. The SqPatternFormation
+adapter uses the simulation index in `me` to retrieve the robot's private
+compass before calling the paper's algorithm.
 A colour outside the palette is ignored. All members of a synchronous round
 observe the colours from before any member computes, and valid updates persist
 even when the robot does not move.
 
-Defected views drop exactly the available count up to `max_dropped`, always
-keeping the observer. Points-defected drops nearest first, distance-defected
-drops farthest first, with ties by robot index. Adversarial-defected shuffles
-candidates from the run seed, robot index, and that robot's Look count. This
-uses a separate stream from activation and algorithm randomness. Remaining
-entries stay in robot order.
+View defects apply after range and occlusion. The observer and all robots
+within ε of it are kept. Points-defected represents each other occupied point
+once, then drops the nearest points first. Distance-defected drops the
+farthest robots first. Adversarial-defected shuffles the eligible robots with
+a separate seeded stream based on the observer and its Look count. Drops
+are capped by `max_dropped` and leave at least `k_seen` off-point entries when
+that many were available. When fewer are available, all are kept.
+
 What the core does around `compute` (Byzantine override, "only I am visible"
 termination, omission, the freeze threshold) is handled by the core (§5).
 The original alone-termination shortcut is skipped with a non-oblivious
-memory model, a defected view, or a mobility fault, so those activations
+memory model, a defected view, or an active mobility fault, so those activations
 are governed by the algorithm's decision.
 
 ### 7.1 Private frames (`frames`)
@@ -338,7 +359,7 @@ global coordinate. Its `Look` then contains exactly:
 | `view.pos` | global positions | every visible robot (itself included, at `(0, 0)`) in the robot's own axes and unit length |
 | `model.eps`, `model.visibility` | as configured | scaled to the robot's unit length, so "within ε" and "within sight" mean the same as globally |
 | `model.width_bound`, `height_bound` | the world box | `None`: the box is drawn in global coordinates, which the robot does not know |
-| IDs, labels, colours, states, `terminated`, `frozen` | unchanged | unchanged |
+| IDs, labels, colours, states, `terminated`, `frozen` | in view order | reordered together with positions |
 
 The frames themselves:
 
@@ -347,14 +368,17 @@ The frames themselves:
 - `disoriented`: as `rotated`, and the y axis is mirrored with probability ½:
   no common axes, unit length or handedness. These are the disoriented robots
   of the sequential-schedulers paper (Flocchini et al., arXiv:2412.10733).
-- `one_axis`: global +X is shared. Each Look draws a scale as in `rotated` and independently mirrors +Y with probability ½.
+- `one_axis`: global +X is shared. The scale is drawn as in `rotated` and +Y
+  is independently mirrored with probability ½. By default, each robot keeps
+  this scale and handedness for the run. Set `one_axis_static: false` to redraw
+  both at each Look.
 - `compass`: the global axes turned by the robot's deviation, uniform in
   ±`compass_error` degrees; unit length and handedness are shared (Izumi et
   al. 2012). The deviation is drawn once per robot at the start
   (`compass_static`) or at every Look.
 
-A **new frame is drawn at every Look** (for `compass`, a new deviation when the
-compass is dynamic), so nothing about one Look's frame carries to the next.
+The local origin follows the robot, including when the frame's axes and scale
+are fixed.
 The destination and any circle (`OverlayUpdate::Set`) the algorithm returns are
 mapped back to global coordinates by the core; movement, non-rigid stops and
 the rest of §5 happen in global coordinates as before.
@@ -389,7 +413,8 @@ copying or JSON:
 | `target` | f32 | 2n | target, NaN when none |
 | `circle` | f32 | 3n | overlay `cx, cy, r`, NaN when none |
 
-At 10,000 robots one full frame is about 280 KB.
+At 10,000 robots one full frame is about 280 KB. The worker reads the core's
+static visible labels once per run and includes them with the initial frame.
 
 ## 9. Deliberate differences from the Python
 

@@ -112,3 +112,122 @@ fn dot(p: Point, q: Point) -> f64 {
 fn cross(p: Point, q: Point) -> f64 {
     p.x * q.y - p.y * q.x
 }
+
+/// Whether the two disks have no clear boundary-to-boundary segment. For a
+/// fixed direction, each disk projects to an interval of line offsets along
+/// the normal. The common interval of the two endpoints must contain a line
+/// outside the union of the intervening blockers' intervals.
+pub(crate) fn disks_hidden(
+    from: Point,
+    to: Point,
+    radius: f64,
+    blockers: impl Iterator<Item = Point>,
+) -> bool {
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let length = dist(from, to);
+    let diameter = 2.0 * radius;
+    // Touching disks can see each other at their shared boundary point.
+    if length <= diameter {
+        return false;
+    }
+    let axis = Point::new((to.x - from.x) / length, (to.y - from.y) / length);
+    let points: Vec<_> = blockers
+        .map(|p| {
+            let p = Point::new(p.x - from.x, p.y - from.y);
+            Point::new(dot(p, axis), cross(axis, p))
+        })
+        // Every connecting segment is inside the capsule of the two disks.
+        .filter(|p| {
+            let nearest = Point::new(p.x.clamp(0.0, length), 0.0);
+            dist(*p, nearest) <= diameter
+        })
+        .collect();
+
+    let mut intervals = Vec::with_capacity(points.len());
+    let mut clear = |angle| {
+        let axis = Point::new(libm::cos(angle), libm::sin(angle));
+        let end = -length * axis.y;
+        let low = (-radius).max(end - radius);
+        let high = radius.min(end + radius);
+        intervals.clear();
+        for &p in &points {
+            // Disk interiors are disjoint, so chords on a common line are
+            // ordered by their centres' projections along that line.
+            let along = dot(p, axis);
+            if along > 0.0 && along < length * axis.x {
+                let offset = cross(axis, p);
+                intervals.push((offset - radius, offset + radius));
+            }
+        }
+        intervals.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut covered = low;
+        for &(start, end) in &intervals {
+            if start > covered {
+                break;
+            }
+            covered = covered.max(end);
+        }
+        covered < high
+    };
+
+    if clear(0.0) {
+        return false;
+    }
+    let limit = libm::asin(diameter / length);
+    let mut angles = vec![-limit, limit];
+    let centers = [Point::default(), Point::new(length, 0.0)]
+        .into_iter()
+        .chain(points.iter().copied());
+    for (i, a) in centers.clone().enumerate() {
+        for b in centers.clone().skip(i + 1) {
+            let bearing = libm::atan2(b.y - a.y, b.x - a.x);
+            let tangent = libm::asin((diameter / dist(a, b)).min(1.0));
+            for angle in [
+                bearing,
+                bearing - tangent,
+                bearing + tangent,
+                bearing + FRAC_PI_2,
+            ] {
+                let angle = (angle + FRAC_PI_2).rem_euclid(PI) - FRAC_PI_2;
+                if angle.abs() < limit {
+                    angles.push(angle);
+                }
+            }
+        }
+    }
+    // Interval endpoints can change order only at common tangents. The
+    // longitudinal order changes only at the perpendicular bearings above.
+    // One sample per open cell suffices: a clear segment has positive
+    // clearance from all blockers and persists under small perturbations.
+    angles.sort_unstable_by(f64::total_cmp);
+    !angles
+        .windows(2)
+        .any(|pair| pair[0] < pair[1] && clear(f64::midpoint(pair[0], pair[1])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disk_visibility_uses_more_than_the_center_ray() {
+        let from = Point::new(0., 0.);
+        let to = Point::new(10., 0.);
+        // Both blockers cut the centre ray. Only the centred one blocks all segments.
+        assert!(disks_hidden(from, to, 1., [Point::new(5., 0.)].into_iter()));
+        assert!(!disks_hidden(
+            from,
+            to,
+            1.,
+            [Point::new(5., 0.5)].into_iter()
+        ));
+        // Parallel lines are all blocked, yet a slanted segment fits between the disks.
+        let blockers = [Point::new(3., 0.7), Point::new(7., -0.7)];
+        assert!(!disks_hidden(from, to, 1., blockers.into_iter()));
+        assert!(!disks_hidden(to, from, 1., blockers.into_iter()));
+        // A narrower stagger closes the slanted gap too.
+        let blockers = [Point::new(3., 0.1), Point::new(7., -0.1)];
+        assert!(disks_hidden(from, to, 1., blockers.into_iter()));
+    }
+}

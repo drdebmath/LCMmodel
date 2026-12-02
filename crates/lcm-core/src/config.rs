@@ -123,6 +123,13 @@ pub enum IdModel {
     Anonymous,
     Homonymous,
     Unique,
+    /// Original simulator traversal and identity for replaying older runs.
+    Legacy,
+}
+
+#[cfg(feature = "serde")]
+const fn legacy_ids() -> IdModel {
+    IdModel::Legacy
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -135,14 +142,33 @@ pub enum ViewModel {
     #[default]
     Full,
     PointsDefected {
+        #[cfg_attr(feature = "serde", serde(default = "unlimited_drops"))]
         max_dropped: usize,
+        #[cfg_attr(feature = "serde", serde(default = "one_seen"))]
+        k_seen: usize,
     },
     DistanceDefected {
+        #[cfg_attr(feature = "serde", serde(default = "unlimited_drops"))]
         max_dropped: usize,
+        #[cfg_attr(feature = "serde", serde(default = "one_seen"))]
+        k_seen: usize,
     },
     AdversarialDefected {
+        #[cfg_attr(feature = "serde", serde(default = "unlimited_drops"))]
         max_dropped: usize,
+        #[cfg_attr(feature = "serde", serde(default = "one_seen"))]
+        k_seen: usize,
     },
+}
+
+#[cfg(feature = "serde")]
+const fn unlimited_drops() -> usize {
+    MAX_ROBOTS as usize
+}
+
+#[cfg(feature = "serde")]
+const fn one_seen() -> usize {
+    1
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -307,6 +333,8 @@ pub struct SimConfig {
     pub multiplicity: MultiplicityModel,
     /// Global coordinates, or a private frame per robot and Look.
     pub frames: Frames,
+    /// Keep a private handedness and scale for each one-axis robot.
+    pub one_axis_static: bool,
     /// `frames: "compass"`: the largest deviation of a robot's compass from
     /// the global north, in degrees (0 to 180).
     pub compass_error: f64,
@@ -319,6 +347,7 @@ pub struct SimConfig {
     pub memory_model: MemoryModel,
     pub light_palette_size: u8,
     pub view_model: ViewModel,
+    #[cfg_attr(feature = "serde", serde(default = "legacy_ids"))]
     pub ids: IdModel,
     /// Robots are discs of this radius when they block the view (0: points,
     /// which block a view only when exactly in line, to within ε).
@@ -395,6 +424,7 @@ impl Default for SimConfig {
             multiplicity_detection: false,
             multiplicity: MultiplicityModel::Weak,
             frames: Frames::Global,
+            one_axis_static: true,
             compass_error: 0.0,
             compass_static: true,
             obstructed_visibility: false,
@@ -572,6 +602,21 @@ impl SimConfig {
                 ));
             }
         }
+        if matches!(self.view_model, ViewModel::PointsDefected { .. })
+            && self.multiplicity != MultiplicityModel::None
+        {
+            return Err(ConfigError::Model(
+                "points_defected needs multiplicity \"none\"".to_owned(),
+            ));
+        }
+        if matches!(
+            self.view_model,
+            ViewModel::PointsDefected { k_seen: 0, .. }
+                | ViewModel::DistanceDefected { k_seen: 0, .. }
+                | ViewModel::AdversarialDefected { k_seen: 0, .. }
+        ) {
+            return Err(ConfigError::Model("k_seen must be at least 1".to_owned()));
+        }
         if !(1..=8).contains(&self.light_palette_size) {
             return Err(ConfigError::Model(
                 "light_palette_size must be between 1 and 8".to_owned(),
@@ -603,9 +648,9 @@ impl SimConfig {
                 "k_async must be at least 1".to_owned(),
             ));
         }
-        if self.ssync_fairness == 0 {
+        if !(1..=10_000).contains(&self.ssync_fairness) {
             return Err(ConfigError::Schedule(
-                "ssync_fairness must be at least 1".to_owned(),
+                "ssync_fairness must be between 1 and 10000".to_owned(),
             ));
         }
         if let Some(rounds) = self.max_rounds {

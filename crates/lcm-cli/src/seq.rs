@@ -109,10 +109,7 @@ fn apply_schedule(config: &mut SimConfig, text: &str) -> Result<(), String> {
 pub fn configure(args: &[String]) -> Result<SimConfig, String> {
     let file = args.first().filter(|a| !a.starts_with("--"));
     let mut config = match file {
-        Some(path) => {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?
-        }
+        Some(path) => super::read_config(path)?,
         None => SimConfig {
             turn_gap: TurnGap::None,
             ..SimConfig::default()

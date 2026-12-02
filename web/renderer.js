@@ -1035,6 +1035,16 @@ export class Renderer {
       }
     }
 
+    // A pause badge stays legible when the robot body is too small for its fault mark.
+    if (counts[C.mobility] && r < 3) {
+      const badge = this.sprite(COLORS[C.mobility].fill, 3, dpr, { mark: "bar" });
+      for (let i = 0; i < n; i++) {
+        if (fault[i] !== 5 || sight?.[i] === 3) continue;
+        const x = X(xy[2 * i]) + r + 2, y = Y(xy[2 * i + 1]) - r - 2;
+        ctx.drawImage(badge.canvas, x - badge.half, y - badge.half, badge.size, badge.size);
+      }
+    }
+
     // Pattern Formation: a yellow halo on robots that reached a pattern point, a pink ring on the left-over ones.
     if (pat) {
       ctx.save();
@@ -1135,14 +1145,15 @@ export class Renderer {
       }
       ctx.restore();
     }
-    if (this.options.ids && this.options.ids !== "anonymous") {
+    if (frame.labels?.length) {
       ctx.save();
       ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
       ctx.lineWidth = 3; ctx.strokeStyle = this.theme.bg; ctx.fillStyle = this.theme.text;
       const labeled = n <= LOD.outlines ? flags.keys() : [selected, this.hovered];
       for (const i of labeled) {
-        if (i < 0 || sight?.[i] === 3) continue;
-        const label = this.options.ids === "unique" ? String(i) : i % 2 ? "B □" : "A ○";
+        const id = frame.labels[i];
+        if (id === undefined || id < 0 || sight?.[i] === 3) continue;
+        const label = this.options.ids === "homonymous" ? (["A ○", "B □"][id] ?? String(id)) : String(id);
         const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]) - r - 6;
         ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
         ctx.strokeText(label, x, y); ctx.fillText(label, x, y);

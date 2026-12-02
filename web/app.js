@@ -127,7 +127,7 @@ function briefChips(v, key) {
   const n = v.pattern === "custom" ? (settings.customPoints?.length ?? v.num_of_robots) : v.num_of_robots;
   const chips = [[`${n} robot${n === 1 ? "" : "s"}`, "num_of_robots"], [SCHEDULER_WORDS[v.scheduler] ?? v.scheduler, "scheduler"]];
   chips.push([v.unlimited_visibility ? "Sees everyone" : `Sight ${v.visibility_radius}`, "unlimited_visibility"]);
-  if (v.obstructed_visibility) chips.push(["Robots block the view", "obstructed_visibility"]);
+  if (v.obstructed_visibility || v.body_model === "fat") chips.push(["Robots block the view", "obstructed_visibility"]);
   if (a?.multiplicities || LOCKS[key]?.multiplicity) chips.push([MULTIPLICITY_WORDS[v.multiplicity], "multiplicity"]);
   if (v.frames === "compass") chips.push([`Compass off by up to ${v.compass_error}° · ${v.compass_static ? "fixed" : "changes each look"}`, "frames"]);
   else if (v.frames !== "global") chips.push([v.frames === "rotated" ? "Own frame per robot" : "Disoriented robots", "frames"]);
@@ -380,9 +380,9 @@ function newRun({ quiet = false, keepView = false } = {}) {
   // "Who sees whom" means something only when robots see just a part of the swarm.
   renderer.options.diskRadius = c.body_model === "fat" ? c.robot_radius : 0;
   renderer.options.occlusionRadius = Math.max(c.robot_radius, 10 ** -c.threshold_precision);
-  renderer.options.filteredSight = c.obstructed_visibility || c.view_model.kind !== "full";
-  renderer.options.opaque = c.obstructed_visibility;
-  renderer.options.shadows = c.obstructed_visibility && !renderer.options.links;
+  renderer.options.opaque = c.body_model === "fat" || c.obstructed_visibility;
+  renderer.options.filteredSight = renderer.options.opaque || (c.view_model?.kind ?? "full") !== "full";
+  renderer.options.shadows = renderer.options.opaque && !renderer.options.links;
   renderer.options.memory = c.memory_model;
   renderer.options.ids = c.ids;
   const limitedSight = c.visibility_radius != null || renderer.options.filteredSight;
@@ -540,7 +540,7 @@ const EXAMPLES = {
     { label: "Disk bodies", note: "Robots stop before their disks touch",
       set: { ...PLANE_AXES, body_model: "fat", body_radius: 15 } },
     { label: "One-axis frames", note: "Robots share +X and can disagree on which way +Y points",
-      set: { ...PLANE_AXES, frames: "one_axis" } },
+      set: { ...PLANE_AXES, frames: "one_axis", one_axis_static: true } },
     { label: "Defected view", note: "Select a robot to see its farthest neighbour marked with a dashed circle",
       set: { ...PLANE_AXES, view_model: "distance_defected" } },
     ...[["fsta", "FSTA", "Own colour only"], ["fcom", "FCOM", "Others’ colours only"], ["lights", "Lights", "All visible colours"]]
@@ -549,8 +549,8 @@ const EXAMPLES = {
       set: { ...PLANE_AXES, num_of_faults: 1, fault_type: "mobility", mobility_fault_until: 0 } },
     { label: "Homonymous labels", note: "Visible A and B labels are shared",
       set: { ...PLANE_AXES, ids: "homonymous" } },
-    { label: "Adversarial SSYNC", note: "Explicit subsets alternate across rounds",
-      set: { ...PLANE_AXES, schedule_text: "0 2 | 1 3", schedule_repeat: "repeat" } },
+    { label: "Adversarial SSYNC", note: "The first robot acts until the others reach the fairness bound",
+      set: { ...PLANE_AXES, ssync_policy: "adversarial", ssync_fairness: 2 } },
   ],
   CompassGathering: [
     { label: "Static compass, φ = 60°", note: "Always gathers while the error stays below 90°. Red needles show where each robot thinks north is",

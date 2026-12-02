@@ -127,7 +127,7 @@ flowchart TD
 | Every live robot terminated? | Crashed and Byzantine robots don't count: the run ends once all the others have terminated. |
 | Ended | advance() returns Ended and the page shows that every robot terminated. |
 
-`advance` — [`crates/lcm-core/src/sim.rs:732`](../crates/lcm-core/src/sim.rs#L732)
+`advance` — [`crates/lcm-core/src/sim.rs:779`](../crates/lcm-core/src/sim.rs#L779)
 
 ```rust
 /// Handles events until the budget, a limit or the end is reached.
@@ -153,7 +153,7 @@ pub fn advance(&mut self, budget: Budget) -> StopReason {
 }
 ```
 
-`step` — [`crates/lcm-core/src/sim.rs:754`](../crates/lcm-core/src/sim.rs#L754)
+`step` — [`crates/lcm-core/src/sim.rs:801`](../crates/lcm-core/src/sim.rs#L801)
 
 ```rust
 /// Handles the next event.
@@ -241,13 +241,8 @@ pub fn step(&mut self) -> StepInfo {
         EventKind::Visualize => StepOutcome::Ignored,
     };
 
-    if matches!(outcome, StepOutcome::Moved | StepOutcome::Terminated) {
-        if let Some(turns) = self.turns.as_mut() {
-            turns.progress = true;
-        }
-        if let Some(rounds) = self.rounds.as_mut() {
-            rounds.progress = true;
-        }
+    if outcome == StepOutcome::Terminated || outcome == StepOutcome::Frozen {
+        self.finish_async_cycle(i, outcome == StepOutcome::Terminated);
     }
     if self.rounds.as_ref().is_none_or(|r| r.pending == 0) && self.globally_terminated() {
         self.ended = true;
@@ -257,7 +252,7 @@ pub fn step(&mut self) -> StepInfo {
 }
 ```
 
-`schedule_activation` — [`crates/lcm-core/src/sim.rs:1399`](../crates/lcm-core/src/sim.rs#L1399)
+`schedule_activation` — [`crates/lcm-core/src/sim.rs:1604`](../crates/lcm-core/src/sim.rs#L1604)
 
 ```rust
 /// `Scheduler.generate_event`: the random delay is drawn even when a
@@ -292,7 +287,7 @@ fn schedule_activation(&mut self, previous: f64, i: usize) {
 }
 ```
 
-`look` — [`crates/lcm-core/src/sim.rs:1119`](../crates/lcm-core/src/sim.rs#L1119)
+`look` — [`crates/lcm-core/src/sim.rs:1293`](../crates/lcm-core/src/sim.rs#L1293)
 
 ```rust
 /// `Robot.look` followed by the LOOK branch of `handle_event`.
@@ -302,7 +297,7 @@ fn look(&mut self, i: usize, t: f64) -> StepOutcome {
 }
 ```
 
-`wait` — [`crates/lcm-core/src/sim.rs:1375`](../crates/lcm-core/src/sim.rs#L1375)
+`wait` — [`crates/lcm-core/src/sim.rs:1573`](../crates/lcm-core/src/sim.rs#L1573)
 
 ```rust
 /// `Robot.wait`.
@@ -319,18 +314,25 @@ fn wait(&mut self, i: usize, t: f64) {
         _ => None,
     };
     let end = snap_to_target.unwrap_or_else(|| r.position_at(i, t, eps));
-    if moving && r.start_time[i].is_some() {
-        r.travelled[i] += dist(r.start_pos[i], end);
-    }
+    let moved = moving && r.start_time[i].is_some();
+    let distance = if moved {
+        dist(r.start_pos[i], end)
+    } else {
+        0.0
+    };
+    r.travelled[i] += distance;
     r.pos[i] = end;
     r.start_time[i] = None;
     r.stop[i] = None;
     r.state[i] = RobotState::Wait;
     r.set_light(i, Light::Green, t);
+    if let Some(epoch) = self.async_epoch.as_mut() {
+        epoch.progress |= distance >= eps;
+    }
 }
 ```
 
-`globally_terminated` — [`crates/lcm-core/src/sim.rs:1760`](../crates/lcm-core/src/sim.rs#L1760)
+`globally_terminated` — [`crates/lcm-core/src/sim.rs:1965`](../crates/lcm-core/src/sim.rs#L1965)
 
 ```rust
 /// `Scheduler._check_global_termination`: every robot that is neither
@@ -439,7 +441,7 @@ flowchart TD
 | Schedule WAIT at arrival | A WAIT event goes in the queue for the moment the robot reaches its target; other robots see it moving until then. |
 | Arrive | At the arrival time the robot is placed exactly on its target, its light turns green, and its next LOOK is scheduled. |
 
-`look` — [`crates/lcm-core/src/sim.rs:1119`](../crates/lcm-core/src/sim.rs#L1119)
+`look` — [`crates/lcm-core/src/sim.rs:1293`](../crates/lcm-core/src/sim.rs#L1293)
 
 ```rust
 /// `Robot.look` followed by the LOOK branch of `handle_event`.
@@ -449,7 +451,7 @@ fn look(&mut self, i: usize, t: f64) -> StepOutcome {
 }
 ```
 
-`build_view` — [`crates/lcm-core/src/sim.rs:881`](../crates/lcm-core/src/sim.rs#L881)
+`build_view` — [`crates/lcm-core/src/sim.rs:986`](../crates/lcm-core/src/sim.rs#L986)
 
 ```rust
 fn build_view(&mut self, i: usize, t: f64) -> usize {
@@ -486,7 +488,7 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
 }
 ```
 
-`schedule_activation` — [`crates/lcm-core/src/sim.rs:1399`](../crates/lcm-core/src/sim.rs#L1399)
+`schedule_activation` — [`crates/lcm-core/src/sim.rs:1604`](../crates/lcm-core/src/sim.rs#L1604)
 
 ```rust
 /// `Scheduler.generate_event`: the random delay is drawn even when a
@@ -521,7 +523,7 @@ fn schedule_activation(&mut self, previous: f64, i: usize) {
 }
 ```
 
-`begin_move` — [`crates/lcm-core/src/sim.rs:1294`](../crates/lcm-core/src/sim.rs#L1294)
+`begin_move` — [`crates/lcm-core/src/sim.rs:1482`](../crates/lcm-core/src/sim.rs#L1482)
 
 ```rust
 /// `Robot.move` and the WAIT scheduling that follows it.
@@ -541,7 +543,7 @@ fn begin_move(&mut self, i: usize, t: f64) -> StepOutcome {
             2.0 * self.robot_radius,
             goal,
         );
-        if goal == self.robots.pos[i] {
+        if dist(goal, self.robots.pos[i]) < self.model.eps {
             self.robots.frozen[i] = true;
             self.wait(i, t);
             self.schedule_activation(t, i);
@@ -567,6 +569,7 @@ fn begin_move(&mut self, i: usize, t: f64) -> StepOutcome {
         self.schedule_activation(t, i);
         StepOutcome::Frozen
     } else {
+        self.mark_progress();
         self.queue.push(Event {
             time: arrival,
             robot: robot_id(i),
@@ -577,7 +580,7 @@ fn begin_move(&mut self, i: usize, t: f64) -> StepOutcome {
 }
 ```
 
-`wait` — [`crates/lcm-core/src/sim.rs:1375`](../crates/lcm-core/src/sim.rs#L1375)
+`wait` — [`crates/lcm-core/src/sim.rs:1573`](../crates/lcm-core/src/sim.rs#L1573)
 
 ```rust
 /// `Robot.wait`.
@@ -594,14 +597,21 @@ fn wait(&mut self, i: usize, t: f64) {
         _ => None,
     };
     let end = snap_to_target.unwrap_or_else(|| r.position_at(i, t, eps));
-    if moving && r.start_time[i].is_some() {
-        r.travelled[i] += dist(r.start_pos[i], end);
-    }
+    let moved = moving && r.start_time[i].is_some();
+    let distance = if moved {
+        dist(r.start_pos[i], end)
+    } else {
+        0.0
+    };
+    r.travelled[i] += distance;
     r.pos[i] = end;
     r.start_time[i] = None;
     r.stop[i] = None;
     r.state[i] = RobotState::Wait;
     r.set_light(i, Light::Green, t);
+    if let Some(epoch) = self.async_epoch.as_mut() {
+        epoch.progress |= distance >= eps;
+    }
 }
 ```
 
@@ -736,7 +746,7 @@ flowchart TD
 | Draw the swarm | Tiny robots are drawn as rectangles, larger ones as pre-drawn sprites per colour; at most one draw per screen frame. 10,000 robots take about 4–6 ms without a GPU. |
 | Update stats and legend | Time, events per second, terminated count and the legend counts, refreshed at most every 200 ms so the page stays light. |
 
-`startPulling` — [`web/client.js:102`](../web/client.js#L102)
+`startPulling` — [`web/client.js:103`](../web/client.js#L103)
 
 ```js
 startPulling() {
@@ -751,7 +761,7 @@ startPulling() {
 }
 ```
 
-`requestFrame` — [`web/client.js:93`](../web/client.js#L93)
+`requestFrame` — [`web/client.js:94`](../web/client.js#L94)
 
 ```js
 requestFrame() {
@@ -873,7 +883,7 @@ function postFrame(extra = {}) {
 }
 ```
 
-`fill_frame` — [`crates/lcm-wasm/src/lib.rs:517`](../crates/lcm-wasm/src/lib.rs#L517)
+`fill_frame` — [`crates/lcm-wasm/src/lib.rs:531`](../crates/lcm-wasm/src/lib.rs#L531)
 
 ```rust
 /// Captures the current state straight into caller-owned arrays, so the
@@ -1231,6 +1241,16 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     }
   }
 
+  // A pause badge stays legible when the robot body is too small for its fault mark.
+  if (counts[C.mobility] && r < 3) {
+    const badge = this.sprite(COLORS[C.mobility].fill, 3, dpr, { mark: "bar" });
+    for (let i = 0; i < n; i++) {
+      if (fault[i] !== 5 || sight?.[i] === 3) continue;
+      const x = X(xy[2 * i]) + r + 2, y = Y(xy[2 * i + 1]) - r - 2;
+      ctx.drawImage(badge.canvas, x - badge.half, y - badge.half, badge.size, badge.size);
+    }
+  }
+
   // Pattern Formation: a yellow halo on robots that reached a pattern point, a pink ring on the left-over ones.
   if (pat) {
     ctx.save();
@@ -1331,14 +1351,15 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     }
     ctx.restore();
   }
-  if (this.options.ids && this.options.ids !== "anonymous") {
+  if (frame.labels?.length) {
     ctx.save();
     ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
     ctx.lineWidth = 3; ctx.strokeStyle = this.theme.bg; ctx.fillStyle = this.theme.text;
     const labeled = n <= LOD.outlines ? flags.keys() : [selected, this.hovered];
     for (const i of labeled) {
-      if (i < 0 || sight?.[i] === 3) continue;
-      const label = this.options.ids === "unique" ? String(i) : i % 2 ? "B □" : "A ○";
+      const id = frame.labels[i];
+      if (id === undefined || id < 0 || sight?.[i] === 3) continue;
+      const label = this.options.ids === "homonymous" ? (["A ○", "B □"][id] ?? String(id)) : String(id);
       const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]) - r - 6;
       ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
       ctx.strokeText(label, x, y); ctx.fillText(label, x, y);
@@ -1692,7 +1713,7 @@ flowchart TD
 | Stop it on the way | The adversary picks the stopping point, never before δ along the way: just after δ, anywhere between δ and the destination at random, a set fraction of the way, or the fraction this turn of the schedule names. |
 | Arrive, and the turn ends | The robot stands at its destination, or at the point where it was stopped. It does not schedule its own next Look: control goes back to next_turn(). |
 
-`next_turn` — [`crates/lcm-core/src/sim.rs:1430`](../crates/lcm-core/src/sim.rs#L1430)
+`next_turn` — [`crates/lcm-core/src/sim.rs:1635`](../crates/lcm-core/src/sim.rs#L1635)
 
 ```rust
 /// Sequential scheduler: queues the Look of the next robot to take a turn:
@@ -1800,7 +1821,7 @@ fn next_turn(&mut self, previous: f64) {
 }
 ```
 
-`limited_target` — [`crates/lcm-core/src/sim.rs:1346`](../crates/lcm-core/src/sim.rs#L1346)
+`limited_target` — [`crates/lcm-core/src/sim.rs:1544`](../crates/lcm-core/src/sim.rs#L1544)
 
 ```rust
 /// Non-rigid movement with a `delta`: where the adversary stops robot `i`
@@ -2113,7 +2134,7 @@ flowchart TD
 | Γ has one too? | The pattern points must not create a smaller angle than θ₁. |
 | Occupy | The walker (the highest priority free robot with a free path) goes, via O, to the highest priority empty pattern point. |
 
-`compute` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1365`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1365)
+`compute` — [`crates/lcm-algorithms/src/sq_pattern_formation.rs:1370`](../crates/lcm-algorithms/src/sq_pattern_formation.rs#L1370)
 
 ```rust
 /// Look in the robot's own frame, Compute with [`destination`], and hand

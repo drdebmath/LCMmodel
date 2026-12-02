@@ -426,6 +426,20 @@ impl WasmSimulation {
         self.sim.explain(i as usize)
     }
 
+    /// Static visible labels, with -1 for unlabeled robots. An unlabeled
+    /// swarm needs no label buffer.
+    #[must_use]
+    pub fn robot_labels(&self) -> Box<[i32]> {
+        let labels = &self.sim.robots().label;
+        if labels.iter().all(Option::is_none) {
+            return Box::new([]);
+        }
+        labels
+            .iter()
+            .map(|label| label.and_then(|l| i32::try_from(l).ok()).unwrap_or(-1))
+            .collect()
+    }
+
     /// Everything known about robot `i` at the current time, as JSON; `null`
     /// for an index out of range.
     #[must_use]
