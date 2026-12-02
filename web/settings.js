@@ -103,6 +103,11 @@ export const SETTINGS = [
     },
     status: (v) => (v.pattern === "custom" ? customStatus() : null) },
 
+  { key: "body_model", group: "movement", label: "Body", kind: "select", value: "point",
+    options: [["point", "Point"], ["fat", "Disk"]],
+    hint: "Disks stop before contact. Start with at least two radii between robot centres." },
+  { key: "body_radius", group: "movement", parent: "body_model", label: "Disk radius", kind: "range", min: 0.5, max: 20, step: 0.5, value: 5, local: true,
+    showIf: (v) => v.body_model === "fat" },
   { key: "robot_speeds", group: "movement", label: "Speed", kind: "range", min: 0.1, max: 10, step: 0.1, value: 1,
     hint: "Distance a robot covers per unit of simulated time." },
   { key: "rigid_movement", group: "movement", label: "Rigid movement", kind: "switch", value: true,
@@ -124,14 +129,18 @@ export const SETTINGS = [
   { key: "obstructed_visibility", group: "visibility", label: "Robots block the view", kind: "switch", value: false,
     hint: "A robot does not see robots hidden behind another one (obstructed visibility)." },
   { key: "robot_radius", group: "visibility", parent: "obstructed_visibility", label: "Robot radius", kind: "range", min: 0, max: 20, step: 0.5, value: 0,
-    showIf: (v) => v.obstructed_visibility,
+    showIf: (v) => v.obstructed_visibility && v.body_model === "point",
     hint: "Robots block the view as discs of this radius. 0: points, which block only robots exactly in line behind them." },
+  { key: "view_model", group: "visibility", label: "View", kind: "select", value: "full", local: true,
+    options: [["full", "Full view"], ["points_defected", "Drop nearest"], ["distance_defected", "Drop farthest"], ["adversarial_defected", "Drop a seeded subset"]] },
+  { key: "max_dropped", group: "visibility", parent: "view_model", label: "Robots to drop", kind: "number", min: 0, max: 10000, value: 1, local: true,
+    showIf: (v) => v.view_model !== "full", hint: "At most this many robots are removed from each Look. The robot always sees itself." },
   { key: "multiplicity", group: "visibility", label: "Multiplicity detection", kind: "select", value: "weak",
     options: [["none", "None: a shared point looks like any other"], ["local", "Local: only whether its own point is shared"], ["weak", "Weak: one robot, or more than one"], ["strong", "Strong: how many robots"]],
     hint: "What a robot can tell about a point several robots share." },
   { key: "frames", group: "frames", label: "Robots' axes", kind: "select", value: "global",
     options: [["global", "Shared: everyone uses the global axes"], ["rotated", "Own axes, turned and scaled at each look"],
-      ["disoriented", "Disoriented: own axes, unit and handedness"], ["compass", "Unreliable compass"]],
+      ["disoriented", "Disoriented: own axes, unit and handedness"], ["one_axis", "Shared +X, private scale and handedness"], ["compass", "Unreliable compass"]],
     hint: "What a robot knows about directions." },
   { key: "compass_error", group: "frames", parent: "frames", label: "Compass error °", kind: "range", min: 0, max: 180, step: 1, value: 0,
     showIf: (v) => v.frames === "compass",
@@ -139,15 +148,22 @@ export const SETTINGS = [
   { key: "compass_static", group: "frames", parent: "frames", label: "Fixed compass", kind: "switch", value: true,
     showIf: (v) => v.frames === "compass",
     hint: "On: each robot keeps one error for the whole run. Off: a new error at every look." },
-  // An axis of the survey this simulator does not vary: shown, so the fixed assumption is visible.
-  { key: "memory", group: "memory", label: "Memory", kind: "fixed", value: "oblivious", local: true, text: "Not modelled here",
-    hint: "Fixed: robots are oblivious. A robot remembers nothing from one look to the next, and has no light unless the chosen algorithm gives it one (then drawn as a ring around the robot)." },
+  { key: "memory_model", group: "memory", label: "Memory", kind: "select", value: "oblivious",
+    options: [["oblivious", "Oblivious"], ["fsta", "FSTA: own colour only"], ["fcom", "FCOM: others’ colours only"], ["lights", "Lights: all visible colours"]],
+    hint: "A persistent colour can be set by Compute when the algorithm uses this feature." },
+  { key: "light_palette_size", group: "memory", parent: "memory_model", label: "Palette size", kind: "number", min: 1, max: 8, value: 3,
+    showIf: (v) => v.memory_model !== "oblivious" },
+  { key: "ids", group: "memory", label: "Robot labels", kind: "select", value: "anonymous",
+    options: [["anonymous", "Anonymous"], ["homonymous", "Homonymous: repeating A and B"], ["unique", "Unique"]] },
   { key: "num_of_faults", group: "faults", label: "Faulty robots", kind: "range", min: 0, max: 1000, step: 1, value: 0,
     hint: "How many robots, chosen at random, have a fault." },
   { key: "fault_type", group: "faults", parent: "num_of_faults", label: "Fault type", kind: "select", value: "crash",
     showIf: (v) => v.num_of_faults > 0,
     options: [["crash", "Crash: stops for good"], ["byzantine", "Byzantine: moves erratically"],
-      ["omission", "Omission: skips half its moves"], ["delay", "Delay: 40 % speed"], ["mixed", "Mixed: all four"]] },
+      ["omission", "Omission: skips half its moves"], ["delay", "Delay: 40 % speed"], ["mobility", "Mobility: computes but cannot move"], ["mixed", "Mixed: crash, Byzantine, omission and delay"]] },
+  { key: "mobility_fault_until", group: "faults", parent: "fault_type", label: "Recovery time", kind: "number", min: 0, max: 1000000, step: 0.1, value: 0, local: true,
+    showIf: (v) => v.num_of_faults > 0 && v.fault_type === "mobility",
+    hint: "Simulation time at which movement resumes. 0 gives a permanent mobility fault." },
   { key: "scheduler", group: "scheduler", label: "Scheduler", kind: "select", value: "async",
     options: [["async", "Async: robots act whenever they wake"], ["sequential", "Sequential: one robot at a time"],
       ["ssync", "SSYNC: rounds, some robots at once"], ["fsync", "FSYNC: rounds, every robot at once"],
@@ -156,11 +172,14 @@ export const SETTINGS = [
   { key: "k_async", group: "scheduler", parent: "scheduler", label: "k (Looks per cycle)", kind: "range", min: 1, max: 20, step: 1, value: 1,
     showIf: (v) => v.scheduler === "kasync",
     hint: "k-ASYNC: while one robot is in a cycle, no other robot starts more than k Looks. A Look that would is put off until a cycle ends." },
+  { key: "ssync_policy", group: "scheduler", parent: "scheduler", label: "Round selection", kind: "select", value: "random",
+    options: [["random", "Random subsets"], ["round_robin", "Round-robin singletons"], ["adversarial", "Adversarial: defer robots to the fairness bound"]],
+    showIf: (v) => v.scheduler === "ssync" },
   { key: "ssync_probability", group: "scheduler", parent: "scheduler", label: "Chance to be active", kind: "range", min: 0.05, max: 1, step: 0.05, value: 0.5,
-    showIf: (v) => v.scheduler === "ssync",
+    showIf: (v) => v.scheduler === "ssync" && v.ssync_policy === "random",
     hint: "SSYNC: each robot still moving is active in a round with this chance. A round with nobody drawn activates one robot at random." },
   { key: "ssync_fairness", group: "scheduler", parent: "scheduler", label: "Fairness bound", kind: "range", min: 1, max: 50, step: 1, value: 4,
-    showIf: (v) => v.scheduler === "ssync",
+    showIf: (v) => v.scheduler === "ssync" && v.ssync_policy !== "round_robin",
     hint: "SSYNC: a robot left out of this many rounds in a row is active in the next one, so every robot gets to act." },
   { key: "activation_order", group: "scheduler", parent: "scheduler", label: "Turn order", kind: "select", value: "round_robin",
     options: [["round_robin", "Round-robin: 0, 1, 2, …"], ["random", "Random: reshuffled every epoch"]],
@@ -174,7 +193,7 @@ export const SETTINGS = [
     showIf: (v) => v.scheduler === "sequential" || v.scheduler === "ssync", more: true,
     hint: "An explicit schedule instead of the order above. Sequential: robots in turn order, e.g. 0, 2, 1 (add @0.5 to stop a robot halfway: non-rigid with δ). SSYNC: the robots of each round, rounds separated by |, e.g. 0 1 | 2 3. Empty: the scheduler's own order. Playing the adversary (toolbar) writes one for you." },
   { key: "schedule_repeat", group: "scheduler", parent: "scheduler", label: "After the list", kind: "select", value: "repeat", local: true,
-    options: (v) => [["repeat", "Play it again"], ["round_robin", v.scheduler === "ssync" ? "Random rounds" : "Round-robin"]],
+    options: (v) => [["repeat", "Play it again"], ["round_robin", v.scheduler === "ssync" ? "Use round selection" : "Round-robin"]],
     showIf: (v) => (v.scheduler === "sequential" || v.scheduler === "ssync") && v.schedule_text.trim() !== "", more: true,
     hint: "What follows the end of the list. Playing it again needs every robot in it, to stay fair." },
   { key: "max_turns", group: "scheduler", parent: "scheduler", label: "Turn limit", kind: "number", min: 0, max: 1000000000, value: 0,
@@ -209,7 +228,10 @@ export function describeTiming(v) {
     case "sequential":
       return `One robot at a time${listed || (v.activation_order === "random" ? ", in a new random order each epoch" : ", in the order 0, 1, 2, …")}; ${pause}${turnLimit}.`;
     case "ssync":
-      return `Rounds: each robot acts with chance ${v.ssync_probability} and is never left out more than ${v.ssync_fairness} rounds in a row${listed ? ", following your list of rounds" : ""}; ${pause}${roundLimit}.`;
+      if (listed) return `Explicit rounds; ${pause}${roundLimit}.`;
+      if (v.ssync_policy === "round_robin") return `One robot per round in index order; ${pause}${roundLimit}.`;
+      if (v.ssync_policy === "adversarial") return `Adversarial subsets, at most ${v.ssync_fairness} missed rounds per robot; ${pause}${roundLimit}.`;
+      return `Rounds: each robot acts with chance ${v.ssync_probability} and is never left out more than ${v.ssync_fairness} rounds in a row; ${pause}${roundLimit}.`;
     case "fsync":
       return `Rounds with every robot at once; ${pause}${roundLimit}.`;
     case "kasync":
@@ -331,6 +353,9 @@ export function buildSettings(root, onChange, info = null) {
 /** SimConfig for the core from the panel's values plus the chosen algorithm. */
 export function readConfig(values, algorithm, customPoints = []) {
   const config = { algorithm, ...readValues(SCHEMA, values) };
+  if (values.body_model === "fat") config.robot_radius = values.body_radius;
+  config.mobility_fault_until = values.fault_type === "mobility" && values.mobility_fault_until > 0 ? values.mobility_fault_until : null;
+  config.view_model = values.view_model === "full" ? { kind: "full" } : { kind: values.view_model, max_dropped: values.max_dropped };
   config.visibility_radius = values.unlimited_visibility ? null : values.visibility_radius;
   config.delta = !values.rigid_movement && values.delta > 0 ? values.delta : null;
   config.max_turns = values.scheduler === "sequential" && values.max_turns > 0 ? values.max_turns : null;

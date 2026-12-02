@@ -277,6 +277,7 @@ impl Algorithm for StayPut {
             target: look.position,
             terminate: false,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 }

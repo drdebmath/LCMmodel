@@ -127,7 +127,7 @@ flowchart TD
 | Every live robot terminated? | Crashed and Byzantine robots don't count: the run ends once all the others have terminated. |
 | Ended | advance() returns Ended and the page shows that every robot terminated. |
 
-`advance` — [`crates/lcm-core/src/sim.rs:688`](../crates/lcm-core/src/sim.rs#L688)
+`advance` — [`crates/lcm-core/src/sim.rs:732`](../crates/lcm-core/src/sim.rs#L732)
 
 ```rust
 /// Handles events until the budget, a limit or the end is reached.
@@ -153,7 +153,7 @@ pub fn advance(&mut self, budget: Budget) -> StopReason {
 }
 ```
 
-`step` — [`crates/lcm-core/src/sim.rs:710`](../crates/lcm-core/src/sim.rs#L710)
+`step` — [`crates/lcm-core/src/sim.rs:754`](../crates/lcm-core/src/sim.rs#L754)
 
 ```rust
 /// Handles the next event.
@@ -249,7 +249,7 @@ pub fn step(&mut self) -> StepInfo {
             rounds.progress = true;
         }
     }
-    if self.globally_terminated() {
+    if self.rounds.as_ref().is_none_or(|r| r.pending == 0) && self.globally_terminated() {
         self.ended = true;
         return info(StepOutcome::Ended);
     }
@@ -257,7 +257,7 @@ pub fn step(&mut self) -> StepInfo {
 }
 ```
 
-`schedule_activation` — [`crates/lcm-core/src/sim.rs:1218`](../crates/lcm-core/src/sim.rs#L1218)
+`schedule_activation` — [`crates/lcm-core/src/sim.rs:1399`](../crates/lcm-core/src/sim.rs#L1399)
 
 ```rust
 /// `Scheduler.generate_event`: the random delay is drawn even when a
@@ -292,7 +292,7 @@ fn schedule_activation(&mut self, previous: f64, i: usize) {
 }
 ```
 
-`look` — [`crates/lcm-core/src/sim.rs:978`](../crates/lcm-core/src/sim.rs#L978)
+`look` — [`crates/lcm-core/src/sim.rs:1119`](../crates/lcm-core/src/sim.rs#L1119)
 
 ```rust
 /// `Robot.look` followed by the LOOK branch of `handle_event`.
@@ -302,7 +302,7 @@ fn look(&mut self, i: usize, t: f64) -> StepOutcome {
 }
 ```
 
-`wait` — [`crates/lcm-core/src/sim.rs:1194`](../crates/lcm-core/src/sim.rs#L1194)
+`wait` — [`crates/lcm-core/src/sim.rs:1375`](../crates/lcm-core/src/sim.rs#L1375)
 
 ```rust
 /// `Robot.wait`.
@@ -330,7 +330,7 @@ fn wait(&mut self, i: usize, t: f64) {
 }
 ```
 
-`globally_terminated` — [`crates/lcm-core/src/sim.rs:1561`](../crates/lcm-core/src/sim.rs#L1561)
+`globally_terminated` — [`crates/lcm-core/src/sim.rs:1760`](../crates/lcm-core/src/sim.rs#L1760)
 
 ```rust
 /// `Scheduler._check_global_termination`: every robot that is neither
@@ -439,7 +439,7 @@ flowchart TD
 | Schedule WAIT at arrival | A WAIT event goes in the queue for the moment the robot reaches its target; other robots see it moving until then. |
 | Arrive | At the arrival time the robot is placed exactly on its target, its light turns green, and its next LOOK is scheduled. |
 
-`look` — [`crates/lcm-core/src/sim.rs:978`](../crates/lcm-core/src/sim.rs#L978)
+`look` — [`crates/lcm-core/src/sim.rs:1119`](../crates/lcm-core/src/sim.rs#L1119)
 
 ```rust
 /// `Robot.look` followed by the LOOK branch of `handle_event`.
@@ -449,64 +449,11 @@ fn look(&mut self, i: usize, t: f64) -> StepOutcome {
 }
 ```
 
-`build_view` — [`crates/lcm-core/src/sim.rs:810`](../crates/lcm-core/src/sim.rs#L810)
+`build_view` — [`crates/lcm-core/src/sim.rs:881`](../crates/lcm-core/src/sim.rs#L881)
 
 ```rust
-/// The snapshot robot `i` takes at `t`, filtered by its visibility (and,
-/// with obstructed visibility, by the robots in the way). In a round,
-/// flags are those from the start of the round.
 fn build_view(&mut self, i: usize, t: f64) -> usize {
-    let me = self.robots.pos[i];
-    let visibility = self.model.visibility;
-    let unlimited = visibility == f64::INFINITY;
-    let eps = self.model.eps;
-    if self.snapshot.is_none() && !self.obstructed {
-        // The common case (async and sequential runs): the original loop, kept tight.
-        self.view.clear();
-        let mut me_index = 0;
-        for j in 0..self.robots.len() {
-            let p = self.robots.position_at(j, t, eps);
-            if unlimited || dist(me, p) <= visibility {
-                if j == i {
-                    me_index = self.view.len();
-                }
-                let r = &self.robots;
-                self.view
-                    .push(robot_id_u32(j), p, r.state[j], r.terminated[j], r.frozen[j]);
-            }
-        }
-        return me_index;
-    }
-    if self.obstructed {
-        self.positions.clear();
-        for j in 0..self.robots.len() {
-            self.positions.push(self.robots.position_at(j, t, eps));
-        }
-    }
-    self.view.clear();
-    let mut me_index = 0;
-    for j in 0..self.robots.len() {
-        let p = self.robots.position_at(j, t, eps);
-        if !(unlimited || dist(me, p) <= visibility) {
-            continue;
-        }
-        if j != i && self.obstructed && self.hidden(i, me, j, p) {
-            continue;
-        }
-        if j == i {
-            me_index = self.view.len();
-        }
-        let (state, terminated, frozen) = match &self.snapshot {
-            Some(s) => (s.state[j], s.terminated[j], s.frozen[j]),
-            None => {
-                let r = &self.robots;
-                (r.state[j], r.terminated[j], r.frozen[j])
-            }
-        };
-        self.view
-            .push(robot_id_u32(j), p, state, terminated, frozen);
-    }
-    me_index
+    self.build_view_at(i, t, false)
 }
 ```
 
@@ -534,11 +481,12 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
         target,
         terminate,
         overlay: OverlayUpdate::Keep,
+        color: None,
     }
 }
 ```
 
-`schedule_activation` — [`crates/lcm-core/src/sim.rs:1218`](../crates/lcm-core/src/sim.rs#L1218)
+`schedule_activation` — [`crates/lcm-core/src/sim.rs:1399`](../crates/lcm-core/src/sim.rs#L1399)
 
 ```rust
 /// `Scheduler.generate_event`: the random delay is drawn even when a
@@ -573,7 +521,7 @@ fn schedule_activation(&mut self, previous: f64, i: usize) {
 }
 ```
 
-`begin_move` — [`crates/lcm-core/src/sim.rs:1129`](../crates/lcm-core/src/sim.rs#L1129)
+`begin_move` — [`crates/lcm-core/src/sim.rs:1294`](../crates/lcm-core/src/sim.rs#L1294)
 
 ```rust
 /// `Robot.move` and the WAIT scheduling that follows it.
@@ -583,7 +531,23 @@ fn begin_move(&mut self, i: usize, t: f64) -> StepOutcome {
         self.schedule_activation(t, i);
         return StepOutcome::Frozen;
     };
-    let goal = self.limited_target(i, destination);
+    let mut goal = self.limited_target(i, destination);
+    if self.body_model == BodyModel::Fat {
+        goal = crate::body::safe_goal(
+            &self.robots,
+            i,
+            t,
+            self.model.eps,
+            2.0 * self.robot_radius,
+            goal,
+        );
+        if goal == self.robots.pos[i] {
+            self.robots.frozen[i] = true;
+            self.wait(i, t);
+            self.schedule_activation(t, i);
+            return StepOutcome::Frozen;
+        }
+    }
     let r = &mut self.robots;
     r.stop[i] = (goal != destination).then_some(goal);
     r.state[i] = RobotState::Move;
@@ -613,7 +577,7 @@ fn begin_move(&mut self, i: usize, t: f64) -> StepOutcome {
 }
 ```
 
-`wait` — [`crates/lcm-core/src/sim.rs:1194`](../crates/lcm-core/src/sim.rs#L1194)
+`wait` — [`crates/lcm-core/src/sim.rs:1375`](../crates/lcm-core/src/sim.rs#L1375)
 
 ```rust
 /// `Robot.wait`.
@@ -710,6 +674,7 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
         target,
         terminate,
         overlay: OverlayUpdate::Keep,
+        color: None,
     }
 }
 ```
@@ -799,7 +764,7 @@ requestFrame() {
 }
 ```
 
-`slice` — [`web/worker.js:194`](../web/worker.js#L194)
+`slice` — [`web/worker.js:196`](../web/worker.js#L196)
 
 ```js
 function slice(gen) {
@@ -846,7 +811,7 @@ pub fn advance(&mut self, max_events: u32, until_time: f64) -> Stop {
 }
 ```
 
-`postFrame` — [`web/worker.js:229`](../web/worker.js#L229)
+`postFrame` — [`web/worker.js:231`](../web/worker.js#L231)
 
 ```js
 function postFrame(extra = {}) {
@@ -883,6 +848,7 @@ function postFrame(extra = {}) {
     members: sim.in_rounds() ? Array.from(sim.round_members()) : null,
     awaiting: sim.awaiting_schedule(),
     compass: n <= 2000 && sim.compass ? Array.from(sim.compass()) : null,
+    axes: privateAxes && n <= 200 ? sim.private_axes() : null,
     deferred: sim.deferred_looks ? sim.deferred_looks() : 0,
     // Mutual visibility, once the run is over: how many robots see all the others (a Look each, so only then).
     seeing: mutualVisibility && stop !== "running" ? (seeing ??= sim.seeing_everyone()) : null,
@@ -907,7 +873,7 @@ function postFrame(extra = {}) {
 }
 ```
 
-`fill_frame` — [`crates/lcm-wasm/src/lib.rs:494`](../crates/lcm-wasm/src/lib.rs#L494)
+`fill_frame` — [`crates/lcm-wasm/src/lib.rs:517`](../crates/lcm-wasm/src/lib.rs#L517)
 
 ```rust
 /// Captures the current state straight into caller-owned arrays, so the
@@ -936,7 +902,7 @@ pub fn fill_frame(
 }
 ```
 
-`draw` — [`web/renderer.js:705`](../web/renderer.js#L705)
+`draw` — [`web/renderer.js:712`](../web/renderer.js#L712)
 
 ```js
 draw(ctx = this.ctx, dpr = this.dpr) {
@@ -1006,6 +972,10 @@ draw(ctx = this.ctx, dpr = this.dpr) {
   for (let i = 0; i < n; i++) { const c = colorIndex(flags[i], fault[i], task[i]); colorOf[i] = c; counts[c]++; }
   const r = this.robotRadius(n);
   const V = this.options.visibility;
+  const selected = this.selected;
+  const sight = this.options.sight?.length === n ? this.options.sight : null;
+  const shadows = this.options.shadows && selected >= 0 && sight;
+  const actualDisk = this.options.diskRadius * s >= 3;
 
   // Visibility circles (behind everything); the links replace them when they are shown.
   if (V && n <= LOD.visibility && !this.options.links && V * s < HUGE) {
@@ -1020,9 +990,50 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     ctx.stroke();
   }
 
+  if (shadows) {
+    const sx = X(xy[2 * selected]), sy = Y(xy[2 * selected + 1]);
+    const reach = V == null ? Math.hypot(this.width, this.height) + Math.hypot(sx - this.width / 2, sy - this.height / 2) : V * s;
+    const radius = Math.max(0.25, this.options.occlusionRadius * s);
+    if (reach < HUGE) {
+      ctx.save();
+      ctx.fillStyle = this.theme.shadow;
+      ctx.globalAlpha = 0.35;
+      ctx.beginPath();
+      for (let j = 0; j < n; j++) {
+        if (j === selected || sight[j] === 0) continue;
+        const dx = X(xy[2 * j]) - sx, dy = Y(xy[2 * j + 1]) - sy, d = Math.hypot(dx, dy);
+        if (d <= radius || d >= reach) continue;
+        const a = Math.atan2(dy, dx), h = Math.asin(radius / d);
+        const tangent = Math.sqrt(d * d - radius * radius);
+        ctx.moveTo(sx + tangent * Math.cos(a - h), sy + tangent * Math.sin(a - h));
+        ctx.arc(sx, sy, reach, a - h, a + h);
+        ctx.lineTo(sx + tangent * Math.cos(a + h), sy + tangent * Math.sin(a + h));
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  if (selected >= 0 && sight && (this.options.links || shadows)) {
+    ctx.save();
+    for (const code of [1, 2]) {
+      if (code === 2 && !shadows) continue;
+      ctx.strokeStyle = this.theme.view;
+      ctx.setLineDash(code === 2 ? [2, 4] : []);
+      ctx.beginPath();
+      for (let j = 0; j < n; j++) {
+        if (j === selected || sight[j] !== code) continue;
+        ctx.moveTo(X(xy[2 * selected]), Y(xy[2 * selected + 1]));
+        ctx.lineTo(X(xy[2 * j]), Y(xy[2 * j + 1]));
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // Who sees whom: a line between robots within sight of each other; a link that is
   // nearly at the limit is drawn in orange, since it is the one most at risk of breaking.
-  if (this.options.links && V && n <= LOD.links) {
+  if (this.options.links && V && n <= LOD.links && !this.options.filteredSight) {
     const limit2 = V * V, warn2 = (0.9 * V) * (0.9 * V);
     for (const [style, lo, hi] of [[this.theme.view, 0, warn2], [this.theme.viewLimit, warn2, limit2]]) {
       ctx.strokeStyle = style;
@@ -1160,20 +1171,62 @@ draw(ctx = this.ctx, dpr = this.dpr) {
 
   // Robot bodies, colour by colour: fillRect dots, or stamped sprites.
   const snap = (v) => Math.round(v * dpr) / dpr;
-  const outline = n <= LOD.outlines ? this.theme.outline : null;
-  for (let c = 0; c < COLORS.length; c++) {
-    if (!counts[c]) continue;
-    if (r < 2) {
-      ctx.fillStyle = COLORS[c].fill;
-      const d = 2 * r;
-      for (let i = 0; i < n; i++) {
-        if (colorOf[i] === c) ctx.fillRect(snap(X(xy[2 * i]) - r), snap(Y(xy[2 * i + 1]) - r), d, d);
+  const outline = actualDisk || n <= LOD.outlines ? this.theme.outline : null;
+  if (actualDisk || sight) {
+    ctx.save();
+    for (let i = 0; i < n; i++) {
+      const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), c = COLORS[colorOf[i]];
+      ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
+      if (sight?.[i] !== 3 && r < 64) {
+        const sp = this.sprite(c.fill, r, dpr, { outline, mark: r >= 3 ? c.mark : null });
+        if (actualDisk) ctx.drawImage(sp.canvas, x - sp.half, y - sp.half, sp.size, sp.size);
+        else ctx.drawImage(sp.canvas, snap(x - sp.half), snap(y - sp.half), sp.size, sp.size);
+        continue;
       }
-    } else {
-      // A fault's glyph is drawn once the disc is at least 6 px across (smaller, it would only blur it).
-      const sp = this.sprite(COLORS[c].fill, r, dpr, { outline, mark: r >= 3 ? COLORS[c].mark ?? null : null });
-      for (let i = 0; i < n; i++) {
-        if (colorOf[i] === c) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(r, 3), 0, 2 * Math.PI);
+      if (sight?.[i] === 3) {
+        ctx.strokeStyle = c.fill;
+        ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+      } else {
+        ctx.fillStyle = c.fill; ctx.fill();
+        ctx.strokeStyle = outline; ctx.stroke();
+        if (c.mark) {
+          const sp = this.sprite(c.fill, 6, dpr, { mark: c.mark });
+          ctx.drawImage(sp.canvas, x - sp.half, y - sp.half, sp.size, sp.size);
+        }
+      }
+    }
+    ctx.restore();
+    if (actualDisk && n <= LOD.links) {
+      ctx.strokeStyle = this.theme.outline; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]);
+        const dx = X(xy[2 * j]) - x, dy = Y(xy[2 * j + 1]) - y;
+        if (Math.abs(Math.hypot(dx, dy) - 2 * r) > 0.5) continue;
+        const a = Math.atan2(dy, dx);
+        ctx.moveTo(x + r * Math.cos(a - 0.18), y + r * Math.sin(a - 0.18));
+        ctx.arc(x, y, r, a - 0.18, a + 0.18);
+      }
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  } else {
+    for (let c = 0; c < COLORS.length; c++) {
+      if (!counts[c]) continue;
+      if (r < 2) {
+        ctx.fillStyle = COLORS[c].fill;
+        const d = 2 * r;
+        for (let i = 0; i < n; i++) {
+          if (colorOf[i] === c) ctx.fillRect(snap(X(xy[2 * i]) - r), snap(Y(xy[2 * i + 1]) - r), d, d);
+        }
+      } else {
+        // A fault's glyph is drawn once the disc is at least 6 px across (smaller, it would only blur it).
+        const sp = this.sprite(COLORS[c].fill, r, dpr, { outline, mark: r >= 3 ? COLORS[c].mark ?? null : null });
+        for (let i = 0; i < n; i++) {
+          if (colorOf[i] === c) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
+        }
       }
     }
   }
@@ -1243,13 +1296,65 @@ draw(ctx = this.ctx, dpr = this.dpr) {
     }
   }
   // Luminous-robot lights: a ring in the light's colour.
-  if (this.options.showLights) {
+  if (this.options.showLights || this.options.memory !== "oblivious" && this.options.memory) {
+    const dashed = this.options.memory === "fsta";
+    ctx.save();
     for (let l = 1; l < LIGHTS.length; l++) {
-      const sp = this.sprite(LIGHTS[l], r + 2.5, dpr, { ring: r >= 2 ? 2 : 1 });
+      ctx.strokeStyle = LIGHTS[l]; ctx.lineWidth = r >= 2 ? 2 : 1;
+      if (dashed) ctx.setLineDash([3, 3]);
+      const sp = r < 64 ? this.sprite(LIGHTS[l], r + 2.5, dpr, { ring: ctx.lineWidth, dashed }) : null;
       for (let i = 0; i < n; i++) {
-        if (light[i] === l) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
+        if (light[i] !== l || sight?.[i] === 3) continue;
+        const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]);
+        ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
+        if (sp) ctx.drawImage(sp.canvas, x - sp.half, y - sp.half, sp.size, sp.size);
+        else { ctx.beginPath(); ctx.arc(x, y, r + 2.5, 0, 2 * Math.PI); ctx.stroke(); }
       }
     }
+    ctx.restore();
+  }
+  const axes = frame.axes;
+  if (axes || this.options.selectedAxes) {
+    ctx.save();
+    for (let i = 0; i < n; i++) {
+      if (i !== selected && (!this.options.showAxes || !axes)) continue;
+      if (sight?.[i] === 3) continue;
+      const known = i === selected ? this.options.selectedAxes : null;
+      const a = axes?.[2 * i] ?? known?.[0], h = axes?.[2 * i + 1] ?? known?.[1];
+      if (!Number.isFinite(a)) continue;
+      const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), l = Math.max(r + 8, 14);
+      ctx.strokeStyle = this.theme.text; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l * Math.cos(a), y + l * Math.sin(a) * h); ctx.stroke();
+      ctx.strokeStyle = this.theme.textMuted; ctx.setLineDash(h < 0 ? [3, 3] : []);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l * Math.sin(a), y - l * Math.cos(a) * h); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+  if (this.options.ids && this.options.ids !== "anonymous") {
+    ctx.save();
+    ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.lineWidth = 3; ctx.strokeStyle = this.theme.bg; ctx.fillStyle = this.theme.text;
+    const labeled = n <= LOD.outlines ? flags.keys() : [selected, this.hovered];
+    for (const i of labeled) {
+      if (i < 0 || sight?.[i] === 3) continue;
+      const label = this.options.ids === "unique" ? String(i) : i % 2 ? "B □" : "A ○";
+      const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]) - r - 6;
+      ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
+      ctx.strokeText(label, x, y); ctx.fillText(label, x, y);
+    }
+    ctx.restore();
+  }
+  if (frame.members?.length) {
+    ctx.save();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = this.theme.accent;
+    ctx.beginPath();
+    for (const i of frame.members) {
+      const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), R = Math.max(r, 3) + 5;
+      ctx.moveTo(x + R, y); ctx.arc(x, y, R, 0, 2 * Math.PI);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Playing a turn at a time: name the robots, ring the one whose turn it is, and show where the
@@ -1466,7 +1571,7 @@ draw(ctx = this.ctx, dpr = this.dpr) {
         const xi = xy[2 * i], yi = xy[2 * i + 1];
         ctx.strokeStyle = this.theme.allowed; ctx.fillStyle = this.theme.allowedFill; ctx.lineWidth = 1;
         for (let j = 0; j < n; j++) {
-          if (j === i || (flags[j] & 3) === STATE_CRASH) continue;
+          if (j === i || (flags[j] & 3) === STATE_CRASH || (sight && sight[j] !== 1)) continue;
           const dx = xy[2 * j] - xi, dy = xy[2 * j + 1] - yi;
           if (dx * dx + dy * dy > V * V) continue;
           ctx.beginPath(); ctx.arc(X(xi + dx / 2), Y(yi + dy / 2), (V / 2) * s, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
@@ -1485,6 +1590,13 @@ draw(ctx = this.ctx, dpr = this.dpr) {
         ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
         ctx.setLineDash([]);
+        if (fault[i] === 5) {
+          const a = Math.atan2(ty - y, tx - x);
+          const bx = x + r * Math.cos(a), by = y + r * Math.sin(a), dx = 5 * Math.sin(a), dy = 5 * Math.cos(a);
+          ctx.strokeStyle = COLORS[C.mobility].fill;
+          ctx.beginPath(); ctx.moveTo(bx - dx, by + dy); ctx.lineTo(bx + dx, by - dy); ctx.stroke();
+          ctx.strokeStyle = this.theme.accent;
+        }
         ctx.beginPath(); ctx.moveTo(tx - 5, ty - 5); ctx.lineTo(tx + 5, ty + 5); ctx.moveTo(tx + 5, ty - 5); ctx.lineTo(tx - 5, ty + 5); ctx.stroke();
       }
     }
@@ -1580,7 +1692,7 @@ flowchart TD
 | Stop it on the way | The adversary picks the stopping point, never before δ along the way: just after δ, anywhere between δ and the destination at random, a set fraction of the way, or the fraction this turn of the schedule names. |
 | Arrive, and the turn ends | The robot stands at its destination, or at the point where it was stopped. It does not schedule its own next Look: control goes back to next_turn(). |
 
-`next_turn` — [`crates/lcm-core/src/sim.rs:1249`](../crates/lcm-core/src/sim.rs#L1249)
+`next_turn` — [`crates/lcm-core/src/sim.rs:1430`](../crates/lcm-core/src/sim.rs#L1430)
 
 ```rust
 /// Sequential scheduler: queues the Look of the next robot to take a turn:
@@ -1688,7 +1800,7 @@ fn next_turn(&mut self, previous: f64) {
 }
 ```
 
-`limited_target` — [`crates/lcm-core/src/sim.rs:1165`](../crates/lcm-core/src/sim.rs#L1165)
+`limited_target` — [`crates/lcm-core/src/sim.rs:1346`](../crates/lcm-core/src/sim.rs#L1346)
 
 ```rust
 /// Non-rigid movement with a `delta`: where the adversary stops robot `i`
@@ -1817,6 +1929,7 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> CoreDecision
         target: decision.destination(&obs),
         terminate: obs.points.len() == 1,
         overlay: OverlayUpdate::Keep,
+        color: None,
     }
 }
 ```
@@ -2023,6 +2136,7 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
         target,
         terminate: false,
         overlay: OverlayUpdate::Keep,
+        color: None,
     }
 }
 ```
@@ -2584,6 +2698,7 @@ fn compute(&self, look: &Look<'_>, rng: &mut Rng, scratch: &mut Scratch) -> Deci
             target: me,
             terminate: true,
             overlay: OverlayUpdate::Keep,
+            color: None,
         };
     }
 
@@ -2604,6 +2719,7 @@ fn compute(&self, look: &Look<'_>, rng: &mut Rng, scratch: &mut Scratch) -> Deci
             target: me,
             terminate: true,
             overlay: OverlayUpdate::Set(sec),
+            color: None,
         };
     }
     // `_gtc_terminal`: converged once the visible robots have collapsed to a point.
@@ -2619,6 +2735,7 @@ fn compute(&self, look: &Look<'_>, rng: &mut Rng, scratch: &mut Scratch) -> Deci
             target: me,
             terminate,
             overlay,
+            color: None,
         };
     }
 
@@ -2655,11 +2772,12 @@ fn compute(&self, look: &Look<'_>, rng: &mut Rng, scratch: &mut Scratch) -> Deci
         target: Point::new(me.x + ux * step, me.y + uy * step),
         terminate,
         overlay,
+        color: None,
     }
 }
 ```
 
-`welzl_recur` — [`crates/lcm-algorithms/src/sec.rs:122`](../crates/lcm-algorithms/src/sec.rs#L122)
+`welzl_recur` — [`crates/lcm-algorithms/src/sec.rs:123`](../crates/lcm-algorithms/src/sec.rs#L123)
 
 ```rust
 pub(crate) fn welzl_recur(

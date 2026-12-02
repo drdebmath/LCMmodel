@@ -252,6 +252,7 @@ impl Algorithm for CrashGathering {
                     target: me,
                     terminate: true,
                     overlay: OverlayUpdate::Clear,
+                    color: None,
                 };
             }
             (m, OverlayUpdate::Clear)
@@ -265,6 +266,7 @@ impl Algorithm for CrashGathering {
                 target: me,
                 terminate: false,
                 overlay,
+                color: None,
             };
         }
         let others: Vec<Point> = occupied
@@ -282,6 +284,7 @@ impl Algorithm for CrashGathering {
             target: goal,
             terminate: false,
             overlay,
+            color: None,
         }
     }
 

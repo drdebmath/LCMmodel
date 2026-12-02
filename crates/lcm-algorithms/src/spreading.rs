@@ -44,6 +44,7 @@ impl Algorithm for Spreading {
             target: look.position,
             terminate: false,
             overlay: OverlayUpdate::Keep,
+            color: None,
         };
         let view = look.view;
         let positions = &mut scratch.points;
@@ -122,6 +123,7 @@ impl Algorithm for Spreading {
             target,
             terminate: dist(target, look.position) < tol,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 }

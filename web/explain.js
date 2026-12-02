@@ -128,6 +128,10 @@ const CARDS = {
       paras: [p("As with own axes, and the axes may also be mirrored at each look.",
         "Only distances and the swarm's shape up to a mirror image are shared.")],
     },
+    one_axis: {
+      title: "Agreement on one axis",
+      paras: [p("All robots agree on +X. Each Look draws a private unit of length and may flip the direction of +Y.")],
+    },
     compass: {
       title: "Unreliable compasses",
       paras: [p("Each robot's north is off by up to the compass error; unit and clockwise are shared.",
@@ -225,6 +229,7 @@ const CARDS = {
     byzantine: { title: "Byzantine faults", paras: [p("A Byzantine robot moves to random points, and the others cannot tell it apart.")] },
     omission: { title: "Omission faults", paras: [p("An omission-faulty robot looks and decides as usual but skips about half its moves.")] },
     delay: { title: "Delay faults", paras: [p("A delayed robot works correctly but moves at 40 % of the normal speed.")] },
+    mobility: { title: "Mobility faults", paras: [p("An immobilized robot still looks, computes and can change its light. It can move again from the configured recovery time.") ] },
     mixed: { title: "Mixed faults", paras: [p("The faulty robots are split between crash, Byzantine, omission and delay faults.")] },
   }[v.fault_type]),
 

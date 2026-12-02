@@ -250,6 +250,15 @@ export class WasmSimulation {
         return ret !== 0;
     }
     /**
+     * Current view of one robot, using the same filters as Compute.
+     * @param {number} i
+     * @returns {Uint8Array}
+     */
+    inspect_sight(i) {
+        const ret = wasm.wasmsimulation_inspect_sight(this.__wbg_ptr, i);
+        return ret;
+    }
+    /**
      * Per robot: 0 none, 1 blue, 2 red, 3 green.
      * @returns {Uint8Array}
      */
@@ -312,6 +321,16 @@ export class WasmSimulation {
         const ret = wasm.wasmsimulation_preview_target(this.__wbg_ptr, i);
         var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * Most recently used private axes, one (angle, handedness) pair per robot.
+     * @returns {Float32Array}
+     */
+    private_axes() {
+        const ret = wasm.wasmsimulation_private_axes(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
     }
     /**

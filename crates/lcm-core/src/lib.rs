@@ -5,6 +5,7 @@
 //! reference is the original Python simulator, whose recorded runs are in `fixtures/`.
 
 mod algorithm;
+mod body;
 mod config;
 mod event;
 mod frame;
@@ -21,8 +22,9 @@ pub use algorithm::{
     Algorithm, Assignment, Decision, Look, Model, OverlayUpdate, Plan, Scratch, TaskColor, View,
 };
 pub use config::{
-    Activation, ActivationOrder, ConfigError, FaultSelection, Frames, MultiplicityModel,
-    PatternShape, ScheduleEnd, SchedulerKind, SimConfig, StopPolicy, TurnGap, MAX_ROBOTS,
+    Activation, ActivationOrder, BodyModel, ConfigError, FaultSelection, Frames, IdModel,
+    MemoryModel, MultiplicityModel, PatternShape, ScheduleEnd, SchedulerKind, SimConfig,
+    SsyncPolicy, StopPolicy, TurnGap, ViewModel, MAX_ROBOTS,
 };
 pub use event::{Event, EventKind, EventQueue};
 pub use frame::{flag_state, Frame, FLAG_FROZEN, FLAG_HAS_TARGET, FLAG_TERMINATED};

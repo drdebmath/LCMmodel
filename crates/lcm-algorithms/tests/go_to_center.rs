@@ -40,6 +40,7 @@ fn view_of(points: &[(f64, f64)], crashed: &[usize]) -> View {
             .collect(),
         terminated: vec![false; n],
         frozen: vec![false; n],
+        ..View::default()
     }
 }
 
@@ -53,6 +54,8 @@ fn go(points: &[(f64, f64)], crashed: &[usize], visibility: f64, precision: u8) 
         position: view.pos[0],
         view: &view,
         model: &model,
+        memory_model: Default::default(),
+        light_palette_size: 0,
     };
     GoToCenter.compute(&look, &mut Rng::new(1), &mut Scratch::default())
 }
@@ -209,6 +212,8 @@ fn the_circle_is_a_randomised_routine_but_its_answer_does_not_depend_on_the_seed
             position: view.pos[0],
             view: &view,
             model: &m,
+            memory_model: Default::default(),
+            light_palette_size: 0,
         };
         let t = GoToCenter
             .compute(&look, &mut Rng::new(seed), &mut Scratch::default())

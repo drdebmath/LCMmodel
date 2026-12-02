@@ -1382,6 +1382,7 @@ impl Algorithm for SqPatternFormation {
             target,
             terminate: false,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 }

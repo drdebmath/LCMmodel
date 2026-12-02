@@ -15,6 +15,7 @@ pub enum FaultSelection {
     Byzantine,
     Omission,
     Delay,
+    Mobility,
     Mixed,
 }
 
@@ -84,11 +85,74 @@ pub enum Frames {
     /// As `Rotated`, and the handedness is random too (no chirality): the
     /// disoriented robots of the sequential-schedulers paper.
     Disoriented,
+    /// Shared positive x direction, private y direction and scale.
+    #[cfg_attr(feature = "serde", serde(rename = "one_axis", alias = "one-axis"))]
+    OneAxis,
     /// An unreliable compass (Izumi et al. 2012): the robot's axes are the
     /// global ones turned by a deviation of at most `compass_error` degrees
     /// either way; unit length and handedness are shared. The deviation is
     /// drawn once per robot (`compass_static`) or at every Look.
     Compass,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum BodyModel {
+    #[default]
+    Point,
+    Fat,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum MemoryModel {
+    #[default]
+    Oblivious,
+    Fsta,
+    Fcom,
+    Lights,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum IdModel {
+    #[default]
+    Anonymous,
+    Homonymous,
+    Unique,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum ViewModel {
+    #[default]
+    Full,
+    PointsDefected {
+        max_dropped: usize,
+    },
+    DistanceDefected {
+        max_dropped: usize,
+    },
+    AdversarialDefected {
+        max_dropped: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum SsyncPolicy {
+    #[default]
+    Random,
+    RoundRobin,
+    Adversarial,
 }
 
 /// Sequential scheduler: who takes the next turn. Every epoch gives each
@@ -227,6 +291,8 @@ pub struct SimConfig {
     pub visibility_radius: Option<f64>,
     pub num_of_faults: u32,
     pub fault_type: FaultSelection,
+    /// Mobility faults recover at this simulation time; None means permanent.
+    pub mobility_fault_until: Option<f64>,
     pub rigid_movement: bool,
     pub width_bound: Option<f64>,
     pub height_bound: Option<f64>,
@@ -249,6 +315,11 @@ pub struct SimConfig {
     pub compass_static: bool,
     /// A robot does not see robots hidden behind another robot.
     pub obstructed_visibility: bool,
+    pub body_model: BodyModel,
+    pub memory_model: MemoryModel,
+    pub light_palette_size: u8,
+    pub view_model: ViewModel,
+    pub ids: IdModel,
     /// Robots are discs of this radius when they block the view (0: points,
     /// which block a view only when exactly in line, to within ε).
     pub robot_radius: f64,
@@ -279,6 +350,7 @@ pub struct SimConfig {
     /// SSYNC: chance that a live robot is active in a round. A round with
     /// nobody drawn activates one robot at random, so rounds are never empty.
     pub ssync_probability: f64,
+    pub ssync_policy: SsyncPolicy,
     /// SSYNC: a robot left out of this many rounds in a row is activated in
     /// the next one, so the scheduler stays fair.
     pub ssync_fairness: u32,
@@ -312,6 +384,7 @@ impl Default for SimConfig {
             visibility_radius: None,
             num_of_faults: 0,
             fault_type: FaultSelection::Crash,
+            mobility_fault_until: None,
             rigid_movement: true,
             width_bound: Some(600.0),
             height_bound: Some(600.0),
@@ -326,6 +399,11 @@ impl Default for SimConfig {
             compass_static: true,
             obstructed_visibility: false,
             robot_radius: 0.0,
+            body_model: BodyModel::Point,
+            memory_model: MemoryModel::Oblivious,
+            light_palette_size: 3,
+            view_model: ViewModel::Full,
+            ids: IdModel::Anonymous,
             max_events: None,
             max_time: None,
             open_world: false,
@@ -339,6 +417,7 @@ impl Default for SimConfig {
             schedule: None,
             schedule_end: ScheduleEnd::RoundRobin,
             ssync_probability: 0.5,
+            ssync_policy: SsyncPolicy::Random,
             ssync_fairness: 4,
             rounds: None,
             max_rounds: None,
@@ -480,6 +559,26 @@ impl SimConfig {
                 "robot_radius must be 0 or a positive finite number, got {}",
                 self.robot_radius
             )));
+        }
+        if self.body_model == BodyModel::Fat {
+            if self.robot_radius <= 0.0 || !(2.0 * self.robot_radius).is_finite() {
+                return Err(ConfigError::Model(
+                    "fat bodies need a positive robot_radius with a finite diameter".to_owned(),
+                ));
+            }
+            if self.multiplicities > 0 {
+                return Err(ConfigError::Model(
+                    "fat bodies cannot start at stacked points".to_owned(),
+                ));
+            }
+        }
+        if !(1..=8).contains(&self.light_palette_size) {
+            return Err(ConfigError::Model(
+                "light_palette_size must be between 1 and 8".to_owned(),
+            ));
+        }
+        if let Some(until) = self.mobility_fault_until {
+            positive("mobility_fault_until", until)?;
         }
         // Only an explicit list (sequential turns, SSYNC rounds) can run out
         // and wait for more; anywhere else `await` would be silently ignored.

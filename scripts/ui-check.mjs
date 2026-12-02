@@ -154,8 +154,11 @@ const visibleStart = async () => (await startFields()).filter((k) => k !== "num_
 check("the Start & seed group opens with the robot count and the seed", JSON.stringify((await startFields()).slice(0, 2)) === JSON.stringify(["num_of_robots", "random_seed"]));
 const groupIds = await js("[...document.querySelectorAll('#settings_body .tab-pane .group')].map((g) => g.dataset.group)");
 check("the settings groups are the Mobility Matters axes, in order", JSON.stringify(groupIds) === JSON.stringify(["start", "movement", "frames", "visibility", "memory", "faults", "scheduler"]), groupIds.join(", "));
-check("an axis the simulator does not vary is shown as a fixed row", await js(`(() => { const f = document.querySelector('[data-group="memory"] [data-key="memory"]');
-  return Boolean(f) && f.querySelector('.fixed-value').textContent === 'Not modelled here' && /oblivious/.test(f.querySelector('label').title) && !f.querySelector('input, select'); })()`));
+check("Memory defaults to oblivious and offers FSTA, FCOM and Lights", await js(`(() => {
+  const select = document.querySelector('[data-group="memory"] #set-memory_model');
+  return select?.value === 'oblivious'
+    && [...select.options].map((o) => o.value).join() === 'oblivious,fsta,fcom,lights';
+})()`));
 // "More options" always holds the stacked-points setting, and nothing else for a simple start.
 const moreStart = () => js(`[...document.querySelectorAll('[data-more="start"] .field')].filter((f) => f.offsetParent).map((f) => f.dataset.key)`);
 const cloudFields = await visibleStart();
@@ -798,8 +801,12 @@ check("10,000 robots at Max: simulation keeps the worker busy", maxSpeed.eventsP
 
 // The cleaned-up menu, advanced variants with locked settings, and motion trails.
 await js("document.getElementById('playback').value = '20'; document.getElementById('playback').dispatchEvent(new Event('change'))");
-const menu = await js("[...document.querySelectorAll('#algorithm optgroup')].map((g) => g.label)");
-check("the algorithm menu is in four groups", JSON.stringify(menu) === JSON.stringify(["Original simulator", "Sequential gathering", "Advanced gathering", "Other tasks"]), JSON.stringify(menu));
+const menu = await js(`[...document.querySelectorAll('#algorithm optgroup')].map((g) => ({
+  label: g.label, keys: [...g.querySelectorAll('option')].map((o) => o.value),
+}))`);
+check("the algorithm menu groups the main algorithms and puts remaining entries under More",
+  JSON.stringify(menu.map((g) => g.label)) === JSON.stringify(["Original simulator", "Sequential gathering", "Advanced gathering", "Other tasks", "More"]) &&
+  menu.at(-1).keys.includes("SqPatternFormation"), JSON.stringify(menu));
 await js(`(() => { const s = document.getElementById('algorithm'); s.value = 'advanced'; s.dispatchEvent(new Event('change')); })()`);
 await sleep(600);
 const advanced = await js(`({ card: !document.querySelector('.algo-group').hidden, robots: lcm.settings.values.num_of_robots, frames: lcm.settings.values.frames,
@@ -868,6 +875,48 @@ check("inspector, an algorithm with no account of its own (Go-To-Center): the Wh
   limitedCard.why === "This algorithm gives no account of its choice.", limitedCard.why.slice(0, 200));
 await shot("inspector-limited-compass");
 await key("Escape", "Escape", 27);
+
+// The selected disk robot sees one neighbour; another is occluded and a third is dropped.
+const plane = new URLSearchParams({
+  points: "-90,0;0,0;90,0;0,75", body_model: "fat", body_radius: "12",
+  obstructed_visibility: "1", view_model: "distance_defected", max_dropped: "1",
+  frames: "one_axis", memory_model: "fsta", ids: "homonymous",
+  num_of_faults: "1", fault_type: "mobility",
+  scheduler: "ssync", turn_gap: "none", schedule_text: "0 2 | 1 3", max_rounds: "4",
+});
+await send("Page.navigate", { url: `${base}/?${plane}` });
+await until("window.lcm?.renderer.frame?.robots === 4", 10000);
+await js("window.lcm.ready");
+check("disk bodies render at their world radius and the SSYNC caption names the subset",
+  await js(`lcm.renderer.robotRadius(4) === 12 * lcm.renderer.scale &&
+    /Round 1 · 2 of 4 robots active/.test(document.getElementById('turn_caption').innerText)`));
+await clickAt(...await robotAt(0));
+check("selection distinguishes occluded robots from dropped robots, with FSTA and a visible label",
+  await until(`Array.from(lcm.renderer.options.sight ?? []).join() === '1,1,2,3'
+    && lcm.renderer.options.shadows
+    && /1 of 3 others/.test(document.getElementById('inspector').innerText)
+    && /FSTA/.test(document.getElementById('inspector').innerText)
+    && /Label/.test(document.getElementById('inspector').innerText)`));
+await js("lcm.client.step('event')");
+check("one-axis frames preserve +X and the mobility marker reaches the renderer",
+  await until("lcm.renderer.frame.axes?.[0] === 0 && lcm.renderer.frame.fault.includes(5)"));
+await shot("plane-disks-shadows-defects-fsta-mobility-labels-ssync");
+await key("v", "KeyV", 86);
+check("the visibility shortcut can cycle through links and shadows",
+  await js("!lcm.renderer.options.links && !lcm.renderer.options.shadows")
+  && (await key("v", "KeyV", 86), await js("lcm.renderer.options.links && !lcm.renderer.options.shadows"))
+  && (await key("v", "KeyV", 86), await js("!lcm.renderer.options.links && lcm.renderer.options.shadows")));
+
+for (const memory of ["fcom", "lights"]) {
+  plane.set("memory_model", memory);
+  await send("Page.navigate", { url: `${base}/?${plane}` });
+  await until(`window.lcm?.renderer.frame?.robots === 4 && lcm.renderer.options.memory === '${memory}'`, 10000);
+  await clickAt(...await robotAt(0));
+  check(`${memory.toUpperCase()} uses a persistent light and reports its scope in the inspector`,
+    await until(`lcm.renderer.frame.light.every((color) => color === 1)
+      && document.getElementById('inspector').innerText.includes(${JSON.stringify(memory === "fcom" ? "cannot see its own light" : "all visible colours")})`));
+  await shot(`plane-${memory}`);
+}
 
 // The kit's settings builder knows no simulator: the example schema of web/kit/README.md, built on an empty
 // page with nothing of LCM's on it, draws every kind of setting and reports edits.

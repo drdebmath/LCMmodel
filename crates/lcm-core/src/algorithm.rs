@@ -1,6 +1,6 @@
 //! What an algorithm sees and returns (docs/core-schema.md §7).
 
-use crate::config::MultiplicityModel;
+use crate::config::{MemoryModel, MultiplicityModel};
 use crate::geom::{Circle, Point};
 use crate::occupancy::{perceive, Occupied};
 use crate::rng::Rng;
@@ -30,6 +30,10 @@ pub struct View {
     pub state: Vec<RobotState>,
     pub terminated: Vec<bool>,
     pub frozen: Vec<bool>,
+    /// Observable labels, independent of the simulator indices in `id`.
+    pub labels: Vec<Option<u32>>,
+    /// Persistent colours permitted by the memory model; phase lights are display-only.
+    pub colors: Vec<Option<u8>>,
 }
 
 impl View {
@@ -49,6 +53,8 @@ impl View {
         self.state.clear();
         self.terminated.clear();
         self.frozen.clear();
+        self.labels.clear();
+        self.colors.clear();
     }
 
     pub(crate) fn push(
@@ -64,6 +70,24 @@ impl View {
         self.state.push(state);
         self.terminated.push(terminated);
         self.frozen.push(frozen);
+    }
+
+    pub(crate) fn retain(&mut self, keep: &[bool]) {
+        fn filter<T>(values: &mut Vec<T>, keep: &[bool]) {
+            let mut i = 0;
+            values.retain(|_| {
+                let retained = keep[i];
+                i += 1;
+                retained
+            });
+        }
+        filter(&mut self.id, keep);
+        filter(&mut self.pos, keep);
+        filter(&mut self.state, keep);
+        filter(&mut self.terminated, keep);
+        filter(&mut self.frozen, keep);
+        filter(&mut self.labels, keep);
+        filter(&mut self.colors, keep);
     }
 
     /// Positions of robots that have not crashed, in view order.
@@ -83,9 +107,24 @@ pub struct Look<'a> {
     pub position: Point,
     pub view: &'a View,
     pub model: &'a Model,
+    pub memory_model: MemoryModel,
+    /// Zero for oblivious robots. Otherwise colours are numbered 0..light_palette_size.
+    pub light_palette_size: u8,
 }
 
 impl Look<'_> {
+    /// The robot's persistent colour, if the memory model exposes it to itself.
+    #[must_use]
+    pub fn own_color(&self) -> Option<u8> {
+        self.view.colors.get(self.me_index).copied().flatten()
+    }
+
+    /// The robot's visible label.
+    #[must_use]
+    pub fn own_label(&self) -> Option<u32> {
+        self.view.labels.get(self.me_index).copied().flatten()
+    }
+
     /// The occupied points this robot sees, as its multiplicity detection
     /// lets it perceive them, and the index of the one it stands on.
     #[must_use]
@@ -112,9 +151,11 @@ pub struct Decision {
     pub target: Point,
     pub terminate: bool,
     pub overlay: OverlayUpdate,
+    /// Set a persistent colour; None keeps the current colour.
+    pub color: Option<u8>,
 }
 
-/// Reusable memory for `compute`. Robots are oblivious: nothing here may
+/// Reusable memory for `compute`. Nothing here may
 /// carry meaning from one look to the next.
 #[derive(Debug, Default)]
 pub struct Scratch {

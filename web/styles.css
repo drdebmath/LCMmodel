@@ -61,3 +61,10 @@
   #pattern_editor { top: auto; right: 8px; left: 8px; bottom: 64px; width: auto; max-height: 45vh; }
   .adv-actions .btn { flex: 1 1 auto; }
 }
+
+.dot.dot-mobility::before {
+  content: "";
+  position: absolute;
+  inset: 4px 2px;
+  background: var(--surface-solid);
+}

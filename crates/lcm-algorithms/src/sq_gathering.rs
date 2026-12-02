@@ -296,6 +296,7 @@ impl Algorithm for SqGathering {
             target: decision.destination(&obs),
             terminate: obs.points.len() == 1,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 

@@ -131,6 +131,7 @@ impl Algorithm for MutualVisibility {
             target: step(me, others, look.model.eps * self.radius.max(1.0)),
             terminate: false,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 }

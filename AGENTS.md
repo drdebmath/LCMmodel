@@ -6,7 +6,7 @@ For people and coding agents. [`README.md`](README.md) explains what the project
 
 - **The core is deterministic.** The same `SimConfig` and seed must give the same run on every machine, native and WebAssembly. Randomness comes only from `lcm_core::Rng`. Never use the system clock, `HashMap` iteration order, threads or any other source of nondeterminism in `lcm-core` or `lcm-algorithms`.
 - **Order of operations is part of the behaviour.** Floating-point results and the order of random draws are checked against recorded runs. Don't "tidy" arithmetic, reorder draws or swap a sum for a fold in code that has parity tests; use the helpers in `lcm_core::pyfloat` where they exist.
-- **Robots are oblivious.** An algorithm's `compute` may use only the `Look` it is given, the model constants, the `Rng` and the `Scratch` buffers. Nothing in `Scratch` may carry meaning from one look to the next.
+- **Memory goes through the model.** An algorithm's `compute` may use only the `Look` it is given, the model constants, the `Rng` and the `Scratch` buffers. Persistent colours go through `Decision`. Nothing in `Scratch` may carry meaning from one look to the next.
 - **The core has no I/O.** No DOM, files, threads or GPU in `lcm-core`/`lcm-algorithms`. `lcm-wasm` and `lcm-cli` are thin adapters and hold no simulation logic.
 - **`unsafe` is forbidden** (workspace lint). New dependencies need a good reason; the page ships about 350 KB and that matters.
 - Keep comments and naming in the style of the file you are editing. Doc comments say *why* and point to the schema section; don't narrate what the code does.

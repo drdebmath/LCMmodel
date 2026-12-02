@@ -11,7 +11,7 @@ import { COLORS, STATE_NAMES, colorIndex, dotHtml, fmtDistance } from "./rendere
 
 const fmt = (v, d = 3) => (v == null ? "—" : Number(v).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
 const point = (p) => (p ? `${fmt(p[0], 2)}, ${fmt(p[1], 2)}` : "—");
-const FAULTS = { None: "none", Crash: "crash", Byzantine: "Byzantine", Omission: "omission", Delay: "delay" };
+const FAULTS = { None: "none", Crash: "crash", Byzantine: "Byzantine", Omission: "omission", Delay: "delay", Mobility: "mobility" };
 const INSET_DOTS = 1500;   // the local view draws at most this many of the robots seen
 const EXPLAIN_LIMIT = 2000; // the worker asks the core "why" only for swarms up to this size (worker.js)
 
@@ -21,14 +21,14 @@ export function stateLabel(frame, i) {
 }
 
 /** What robot `i` perceives in frame `f`: the others within its visibility radius `V` (null: all of them). */
-function localView(f, i, V) {
+function localView(f, i, V, sight) {
   const xy = f.xy, n = f.flags.length, x = xy[2 * i], y = xy[2 * i + 1];
   const seen = [];
   let nearest = Infinity, farthest = 0;
   for (let j = 0; j < n; j++) {
     if (j === i) continue;
     const d = Math.hypot(xy[2 * j] - x, xy[2 * j + 1] - y);
-    if (V != null && d > V) continue;
+    if (sight ? sight[j] !== 1 : V != null && d > V) continue;
     seen.push(j);
     if (d < nearest) nearest = d;
     if (d > farthest) farthest = d;
@@ -48,7 +48,12 @@ export class Inspector {
     });
     this.card = card;
     client.on("robot", ({ id, info }) => {
-      if (id === this.renderer.selected) { this.info = info; this.render(); }
+      if (id !== this.renderer.selected) return;
+      this.info = info;
+      this.renderer.options.sight = info?.sight ?? null;
+      this.renderer.options.selectedAxes = info?.axes ?? null;
+      this.renderer.requestDraw();
+      this.render();
     });
   }
 
@@ -70,6 +75,8 @@ export class Inspector {
 
   select(i) {
     this.renderer.selected = i;
+    this.renderer.options.sight = null;
+    this.renderer.options.selectedAxes = null;
     this.renderer.requestDraw();
     this.info = null;
     this.panel.show(i >= 0);
@@ -91,14 +98,14 @@ export class Inspector {
     const loading = [["", "Loading…"]];
     // 1. Identity.
     panel.title(`Robot ${i}`, s ? `<span class="chip">${s.dot}${s.label}</span>` : "");
-    panel.rows("identity", info ? [["Algorithm", info.algorithm], ...(info.task ? [["Task", info.task]] : [])] : loading);
+    panel.rows("identity", info ? [["Algorithm", info.algorithm], ...(info.task ? [["Task", info.task]] : []), ...(info.label != null ? [["Label", this.renderer.options.ids === "homonymous" ? ["A", "B"][info.label] : info.label]] : [])] : loading);
     // 2. Position.
     panel.rows("position", info ? [["Position", point([info.x, info.y])], ["Travelled", fmt(info.travelled, 2)]] : loading);
     // 3. Local view: who it perceives now, counted from the frame on screen, and drawn in its own axes.
     const V = this.renderer.options.visibility ?? null;
-    const view = here ? localView(f, i, V) : null;
+    const view = here ? localView(f, i, V, info?.sight) : null;
     panel.rows("view", view ? [
-      ["Sees", view.others === 0 ? "no other robot" : V == null ? `all ${view.others.toLocaleString()} others` : `${view.seen.length.toLocaleString()} of ${view.others.toLocaleString()} others`],
+      ["Sees", view.others === 0 ? "no other robot" : view.seen.length === view.others ? `all ${view.others.toLocaleString()} others` : `${view.seen.length.toLocaleString()} of ${view.others.toLocaleString()} others`],
       ["Visibility", V == null ? "unlimited" : `radius ${fmtDistance(V)}`],
       ["Nearest", view.nearest == null ? "—" : fmt(view.nearest, 2)],
     ] : loading);
@@ -106,9 +113,9 @@ export class Inspector {
     // 4. Memory, light and state.
     panel.rows("memory", info ? [
       ["Phase", info.state + (info.frozen ? " · frozen" : "") + (info.terminated ? " · terminated" : "")],
-      ["Memory", "none (oblivious)"],
-      ["Light", info.light ?? "—"],
-      ["Fault", FAULTS[info.fault] ?? info.fault],
+      ["Memory", { fsta: "FSTA · own colour only", fcom: "FCOM · cannot see its own light", lights: "Lights · all visible colours" }[this.renderer.options.memory] ?? "none (oblivious)"],
+      ["Light", info.color == null ? info.light ?? "—" : `Colour ${info.color + 1}`],
+      ["Fault", info.fault === "Mobility" ? info.mobility_blocked ? "mobility · immobilized" : "mobility · recovered" : FAULTS[info.fault] ?? info.fault],
     ] : loading);
     // 5. Next move (drawn on the canvas as the dashed line to the target).
     panel.rows("next", info ? [
@@ -140,9 +147,9 @@ export class Inspector {
     const xy = f.xy, x0 = xy[2 * i], y0 = xy[2 * i + 1];
     const axes = this.renderer.options.frames ?? "global";
     const a = axes === "compass" && f.compass?.length === f.flags.length ? f.compass[i] : null; // its north, turned from true north
-    const cos = a == null ? 1 : Math.cos(a), sin = a == null ? 0 : Math.sin(a);
-    // A world offset in its own axes: east (cos a, sin a), north (−sin a, cos a).
-    const own = (dx, dy) => [dx * cos + dy * sin, -dx * sin + dy * cos];
+    const angle = a == null ? info?.axes?.[0] ?? 0 : -a, hand = info?.axes?.[1] ?? 1;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const own = (dx, dy) => [cos * dx - sin * hand * dy, sin * dx + cos * hand * dy];
     const pad = 9, cx = w / 2, cy = h / 2;
     // Scale: the visibility disc fills the height when there is one; otherwise everything seen fits the box.
     let k;
@@ -190,7 +197,7 @@ export class Inspector {
     ctx.beginPath(); ctx.arc(cx, cy, 6, 0, 2 * Math.PI); ctx.stroke();
 
     this.panel.caption(a != null ? "In its own axes: the north it reads is up; the tick is true north."
-      : axes === "global" ? "In its own axes, which are the global ones: north is up."
+      : info?.axes ? "In the private axes from its last Look." : axes === "global" ? "In its own axes, which are the global ones: north is up."
         : "Around the robot, in the world's axes: its own are turned anew at each look.");
   }
 }

@@ -52,9 +52,12 @@ fn run(args: &[String]) -> Result<(), String> {
         let csv = trace_path.to_ascii_lowercase().ends_with(".csv");
         let visibility = config.visibility_radius.unwrap_or(f64::INFINITY);
         if csv {
-            writeln!(out, "{CSV_HEADER}").map_err(|e| format!("{trace_path}: {e}"))?;
+            let round_header = if sim.in_rounds() { ",round" } else { "" };
+            writeln!(out, "{CSV_HEADER}{round_header}")
+                .map_err(|e| format!("{trace_path}: {e}"))?;
         }
         let reason = loop {
+            let round = sim.in_rounds().then(|| sim.round_count());
             let info = match sim.step_checked() {
                 Ok(info) => info,
                 Err(reason) => break reason,
@@ -62,7 +65,7 @@ fn run(args: &[String]) -> Result<(), String> {
             if info.robot < 0 && !ticks {
                 continue;
             }
-            let record = Record::new(&sim, &info, visibility);
+            let record = Record::new(&sim, &info, visibility, round);
             let line = if csv { record.csv() } else { record.json() };
             writeln!(out, "{line}").map_err(|e| format!("{trace_path}: {e}"))?;
             traced += 1;
@@ -86,6 +89,9 @@ fn run(args: &[String]) -> Result<(), String> {
         "robots": sim.robots().len(),
         "wall_seconds": elapsed,
     });
+    if sim.in_rounds() {
+        summary["rounds"] = sim.round_count().into();
+    }
     if trace_path.is_some() {
         summary["traced"] = traced.into();
     }
@@ -112,10 +118,11 @@ struct Record {
     terminated: bool,
     turn: u64,
     epoch: u64,
+    round: Option<u64>,
 }
 
 impl Record {
-    fn new(sim: &Simulation, info: &StepInfo, visibility: f64) -> Self {
+    fn new(sim: &Simulation, info: &StepInfo, visibility: f64, round: Option<u64>) -> Self {
         let kind = match info.kind {
             Some(EventKind::Look) => "look",
             Some(EventKind::Wait) => "arrive",
@@ -150,6 +157,7 @@ impl Record {
             terminated: false,
             turn: sim.turn_count(),
             epoch: sim.epochs_completed(),
+            round,
         };
         let robots = sim.robots();
         let Ok(i) = usize::try_from(info.robot) else {
@@ -210,6 +218,9 @@ impl Record {
             fields.push(("turn", j(&self.turn)));
             fields.push(("epoch", j(&self.epoch)));
         }
+        if let Some(round) = self.round {
+            fields.push(("round", j(&round)));
+        }
         let body: Vec<String> = fields.iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
         format!("{{{}}}", body.join(","))
     }
@@ -231,7 +242,7 @@ impl Record {
                 .collect::<Vec<_>>()
                 .join(" ")
         });
-        format!(
+        let mut row = format!(
             "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             self.event,
             self.time,
@@ -251,7 +262,12 @@ impl Record {
             self.terminated,
             self.turn,
             self.epoch
-        )
+        );
+        if let Some(round) = self.round {
+            use std::fmt::Write as _;
+            let _ = write!(row, ",{round}");
+        }
+        row
     }
 }
 

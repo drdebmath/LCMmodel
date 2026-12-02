@@ -43,6 +43,7 @@ impl Algorithm for GoToCenter {
                 target: me,
                 terminate: true,
                 overlay: OverlayUpdate::Keep,
+                color: None,
             };
         }
 
@@ -63,6 +64,7 @@ impl Algorithm for GoToCenter {
                 target: me,
                 terminate: true,
                 overlay: OverlayUpdate::Set(sec),
+                color: None,
             };
         }
         // `_gtc_terminal`: converged once the visible robots have collapsed to a point.
@@ -78,6 +80,7 @@ impl Algorithm for GoToCenter {
                 target: me,
                 terminate,
                 overlay,
+                color: None,
             };
         }
 
@@ -114,6 +117,7 @@ impl Algorithm for GoToCenter {
             target: Point::new(me.x + ux * step, me.y + uy * step),
             terminate,
             overlay,
+            color: None,
         }
     }
 }

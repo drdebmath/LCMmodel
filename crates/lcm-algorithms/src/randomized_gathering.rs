@@ -72,6 +72,7 @@ impl Algorithm for RandomizedGathering {
                 target: me,
                 terminate: false,
                 overlay: OverlayUpdate::Keep,
+                color: None,
             };
         };
         if libm::hypot(q.x - me.x, q.y - me.y) <= look.model.eps {
@@ -79,6 +80,7 @@ impl Algorithm for RandomizedGathering {
                 target: me,
                 terminate: true,
                 overlay: OverlayUpdate::Keep,
+                color: None,
             };
         }
         let l = self.lambda(rng);
@@ -86,6 +88,7 @@ impl Algorithm for RandomizedGathering {
             target: Point::new(me.x + l * (q.x - me.x), me.y + l * (q.y - me.y)),
             terminate: false,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 

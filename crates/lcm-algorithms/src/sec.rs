@@ -81,6 +81,7 @@ impl Algorithm for Sec {
             target,
             terminate,
             overlay,
+            color: None,
         }
     }
 }

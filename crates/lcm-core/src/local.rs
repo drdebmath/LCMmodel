@@ -41,6 +41,16 @@ impl LocalFrame {
         }
     }
 
+    /// Positive x is shared; y may be mirrored independently at each Look.
+    pub fn one_axis(origin: Point, rng: &mut Rng) -> Self {
+        Self {
+            origin,
+            angle: 0.0,
+            scale: libm::exp2(rng.uniform(-1.0, 1.0)),
+            reflect: rng.random() < 0.5,
+        }
+    }
+
     #[must_use]
     pub fn to_local(&self, p: Point) -> Point {
         let (s, c) = (libm::sin(self.angle), libm::cos(self.angle));

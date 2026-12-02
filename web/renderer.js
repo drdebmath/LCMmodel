@@ -42,6 +42,7 @@ export const COLORS = [
   { key: "crash", label: "Crashed", token: "--f-crash", fill: "", mark: "cross" },
   { key: "byzantine", label: "Byzantine", token: "--f-byzantine", fill: "", mark: "double" },
   { key: "omission", label: "Omission fault", token: "--f-omission", fill: "" },
+  { key: "mobility", label: "Mobility fault", token: "--f-omission", fill: "", mark: "bar" },
   { key: "delay", label: "Delay fault", token: "--f-delay", fill: "" },
   { key: "task-red", label: "SEC task", token: "--m-task-red", fill: "" },
   { key: "task-blue", label: "Gathering task", token: "--m-task-blue", fill: "" },
@@ -59,7 +60,7 @@ const PATTERN_TOKENS = {
 };
 export const PATTERN_COLORS = { line: "", reached: "", omitted: "" };
 // Luminous-robot lights: light k is drawn as a ring in --light-k (0: no light).
-export const LIGHTS = [null, "", "", ""];
+export const LIGHTS = [null, ...Array(8).fill("")];
 // Everything else the canvas draws, by what it means.
 const MARK_TOKENS = {
   bg: "--canvas", bounds: "--bounds", accent: "--accent", text: "--text", outline: "--c-outline", grid: "--c-grid",
@@ -69,6 +70,7 @@ const MARK_TOKENS = {
   allowed: "--m-allowed", allowedFill: "--m-allowed-fill",
   compassRing: "--m-compass-ring", compassTick: "--m-compass-tick", compassWedge: "--m-compass-wedge",
   compassNeedle: "--m-compass-needle", compassNeedleDim: "--m-compass-needle-dim",
+  shadow: "--surface-2", textMuted: "--text-2",
   viewport: "--m-viewport", viewportFill: "--m-viewport-fill", ghost: "--m-ghost",
 };
 
@@ -106,6 +108,7 @@ export function colorIndex(flags, fault, task) {
   if (fault === 2) return C.byzantine;
   if (fault === 3) return C.omission;
   if (fault === 4) return C.delay;
+  if (fault === 5) return C.mobility;
   if (task === 1) return C["task-red"];
   if (task === 2) return C["task-blue"];
   if (flags & TERMINATED) return C.terminated;
@@ -136,7 +139,7 @@ export class Renderer {
     this.onFollowChange = null;
     // CSS px covered by floating panels; the world is fitted into what's left.
     this.insets = { left: 0, right: 0, top: 0, bottom: 0 };
-    this.options = { showLights: false, visibility: null, links: false, allowedRegion: false, multiplicities: false, walk: null, grid: true, measure: null, adversary: null, editor: null, trails: false };
+    this.options = { showLights: false, visibility: null, links: false, allowedRegion: false, multiplicities: false, walk: null, showAxes: true, grid: true, measure: null, adversary: null, editor: null, trails: false };
     // Motion trails: each robot's recent positions (world units), newest last, in a ring buffer per robot.
     this.trail = null;
     // Decision pulses: robot -> when it picked a new destination; and the targets last seen.
@@ -621,7 +624,8 @@ export class Renderer {
   /** Robot radius in CSS px: smaller for big swarms so they stay distinguishable. */
   robotRadius(n) {
     const base = n <= 200 ? 5 : n <= 2000 ? 3 : 1.6;
-    return Math.min(9, base * Math.sqrt(this.zoom));
+    const disk = this.options.diskRadius * this.scale;
+    return disk >= 3 ? Math.min(disk, HUGE) : Math.min(9, base * Math.sqrt(this.zoom));
   }
 
   /** The pattern overlay: drawn only once Sequential Pattern Formation has formed the pattern. */
@@ -652,8 +656,8 @@ export class Renderer {
 
   /** A pre-drawn disc (or ring) of radius r CSS px at pixel density dpr. `mark` adds a fault's glyph to a
    *  disc: "cross" (crashed: a ✕ through it) or "double" (Byzantine: a second outline around it). */
-  sprite(fill, r, dpr, { outline = null, ring = 0, mark = null } = {}) {
-    const key = `${fill}|${r.toFixed(2)}|${dpr}|${outline}|${ring}|${mark}`;
+  sprite(fill, r, dpr, { outline = null, ring = 0, mark = null, dashed = false } = {}) {
+    const key = `${fill}|${r.toFixed(2)}|${dpr}|${outline}|${ring}|${mark}|${dashed}`;
     let sp = this.sprites.get(key);
     if (sp) return sp;
     const extent = r + (ring ? ring / 2 : mark === "double" ? 3.2 : 1) + 1;
@@ -664,15 +668,18 @@ export class Renderer {
     g.scale(dpr, dpr);
     g.beginPath();
     g.arc(size / dpr / 2, size / dpr / 2, r, 0, 2 * Math.PI);
-    if (ring) { g.lineWidth = ring; g.strokeStyle = fill; g.stroke(); }
+    if (ring) { g.lineWidth = ring; g.strokeStyle = fill; if (dashed) g.setLineDash([3, 3]); g.stroke(); }
     else {
       g.fillStyle = fill; g.fill();
       if (outline) { g.lineWidth = 1; g.strokeStyle = outline; g.stroke(); }
       const c = size / dpr / 2;
-      if (mark === "cross") {
+      if (mark === "cross" || mark === "bar") {
         const a = r * 0.5;
         g.strokeStyle = this.theme.bg; g.lineWidth = Math.max(1.2, r * 0.3); g.lineCap = "round";
-        g.beginPath(); g.moveTo(c - a, c - a); g.lineTo(c + a, c + a); g.moveTo(c + a, c - a); g.lineTo(c - a, c + a); g.stroke();
+        g.beginPath();
+        if (mark === "bar") { g.moveTo(c - a, c); g.lineTo(c + a, c); }
+        else { g.moveTo(c - a, c - a); g.lineTo(c + a, c + a); g.moveTo(c + a, c - a); g.lineTo(c - a, c + a); }
+        g.stroke();
       } else if (mark === "double") {
         g.strokeStyle = fill; g.lineWidth = 1.3;
         g.beginPath(); g.arc(c, c, r + 2.2, 0, 2 * Math.PI); g.stroke();
@@ -769,6 +776,10 @@ export class Renderer {
     for (let i = 0; i < n; i++) { const c = colorIndex(flags[i], fault[i], task[i]); colorOf[i] = c; counts[c]++; }
     const r = this.robotRadius(n);
     const V = this.options.visibility;
+    const selected = this.selected;
+    const sight = this.options.sight?.length === n ? this.options.sight : null;
+    const shadows = this.options.shadows && selected >= 0 && sight;
+    const actualDisk = this.options.diskRadius * s >= 3;
 
     // Visibility circles (behind everything); the links replace them when they are shown.
     if (V && n <= LOD.visibility && !this.options.links && V * s < HUGE) {
@@ -783,9 +794,50 @@ export class Renderer {
       ctx.stroke();
     }
 
+    if (shadows) {
+      const sx = X(xy[2 * selected]), sy = Y(xy[2 * selected + 1]);
+      const reach = V == null ? Math.hypot(this.width, this.height) + Math.hypot(sx - this.width / 2, sy - this.height / 2) : V * s;
+      const radius = Math.max(0.25, this.options.occlusionRadius * s);
+      if (reach < HUGE) {
+        ctx.save();
+        ctx.fillStyle = this.theme.shadow;
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath();
+        for (let j = 0; j < n; j++) {
+          if (j === selected || sight[j] === 0) continue;
+          const dx = X(xy[2 * j]) - sx, dy = Y(xy[2 * j + 1]) - sy, d = Math.hypot(dx, dy);
+          if (d <= radius || d >= reach) continue;
+          const a = Math.atan2(dy, dx), h = Math.asin(radius / d);
+          const tangent = Math.sqrt(d * d - radius * radius);
+          ctx.moveTo(sx + tangent * Math.cos(a - h), sy + tangent * Math.sin(a - h));
+          ctx.arc(sx, sy, reach, a - h, a + h);
+          ctx.lineTo(sx + tangent * Math.cos(a + h), sy + tangent * Math.sin(a + h));
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    if (selected >= 0 && sight && (this.options.links || shadows)) {
+      ctx.save();
+      for (const code of [1, 2]) {
+        if (code === 2 && !shadows) continue;
+        ctx.strokeStyle = this.theme.view;
+        ctx.setLineDash(code === 2 ? [2, 4] : []);
+        ctx.beginPath();
+        for (let j = 0; j < n; j++) {
+          if (j === selected || sight[j] !== code) continue;
+          ctx.moveTo(X(xy[2 * selected]), Y(xy[2 * selected + 1]));
+          ctx.lineTo(X(xy[2 * j]), Y(xy[2 * j + 1]));
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Who sees whom: a line between robots within sight of each other; a link that is
     // nearly at the limit is drawn in orange, since it is the one most at risk of breaking.
-    if (this.options.links && V && n <= LOD.links) {
+    if (this.options.links && V && n <= LOD.links && !this.options.filteredSight) {
       const limit2 = V * V, warn2 = (0.9 * V) * (0.9 * V);
       for (const [style, lo, hi] of [[this.theme.view, 0, warn2], [this.theme.viewLimit, warn2, limit2]]) {
         ctx.strokeStyle = style;
@@ -923,20 +975,62 @@ export class Renderer {
 
     // Robot bodies, colour by colour: fillRect dots, or stamped sprites.
     const snap = (v) => Math.round(v * dpr) / dpr;
-    const outline = n <= LOD.outlines ? this.theme.outline : null;
-    for (let c = 0; c < COLORS.length; c++) {
-      if (!counts[c]) continue;
-      if (r < 2) {
-        ctx.fillStyle = COLORS[c].fill;
-        const d = 2 * r;
-        for (let i = 0; i < n; i++) {
-          if (colorOf[i] === c) ctx.fillRect(snap(X(xy[2 * i]) - r), snap(Y(xy[2 * i + 1]) - r), d, d);
+    const outline = actualDisk || n <= LOD.outlines ? this.theme.outline : null;
+    if (actualDisk || sight) {
+      ctx.save();
+      for (let i = 0; i < n; i++) {
+        const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), c = COLORS[colorOf[i]];
+        ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
+        if (sight?.[i] !== 3 && r < 64) {
+          const sp = this.sprite(c.fill, r, dpr, { outline, mark: r >= 3 ? c.mark : null });
+          if (actualDisk) ctx.drawImage(sp.canvas, x - sp.half, y - sp.half, sp.size, sp.size);
+          else ctx.drawImage(sp.canvas, snap(x - sp.half), snap(y - sp.half), sp.size, sp.size);
+          continue;
         }
-      } else {
-        // A fault's glyph is drawn once the disc is at least 6 px across (smaller, it would only blur it).
-        const sp = this.sprite(COLORS[c].fill, r, dpr, { outline, mark: r >= 3 ? COLORS[c].mark ?? null : null });
-        for (let i = 0; i < n; i++) {
-          if (colorOf[i] === c) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(r, 3), 0, 2 * Math.PI);
+        if (sight?.[i] === 3) {
+          ctx.strokeStyle = c.fill;
+          ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+        } else {
+          ctx.fillStyle = c.fill; ctx.fill();
+          ctx.strokeStyle = outline; ctx.stroke();
+          if (c.mark) {
+            const sp = this.sprite(c.fill, 6, dpr, { mark: c.mark });
+            ctx.drawImage(sp.canvas, x - sp.half, y - sp.half, sp.size, sp.size);
+          }
+        }
+      }
+      ctx.restore();
+      if (actualDisk && n <= LOD.links) {
+        ctx.strokeStyle = this.theme.outline; ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+          const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]);
+          const dx = X(xy[2 * j]) - x, dy = Y(xy[2 * j + 1]) - y;
+          if (Math.abs(Math.hypot(dx, dy) - 2 * r) > 0.5) continue;
+          const a = Math.atan2(dy, dx);
+          ctx.moveTo(x + r * Math.cos(a - 0.18), y + r * Math.sin(a - 0.18));
+          ctx.arc(x, y, r, a - 0.18, a + 0.18);
+        }
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+    } else {
+      for (let c = 0; c < COLORS.length; c++) {
+        if (!counts[c]) continue;
+        if (r < 2) {
+          ctx.fillStyle = COLORS[c].fill;
+          const d = 2 * r;
+          for (let i = 0; i < n; i++) {
+            if (colorOf[i] === c) ctx.fillRect(snap(X(xy[2 * i]) - r), snap(Y(xy[2 * i + 1]) - r), d, d);
+          }
+        } else {
+          // A fault's glyph is drawn once the disc is at least 6 px across (smaller, it would only blur it).
+          const sp = this.sprite(COLORS[c].fill, r, dpr, { outline, mark: r >= 3 ? COLORS[c].mark ?? null : null });
+          for (let i = 0; i < n; i++) {
+            if (colorOf[i] === c) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
+          }
         }
       }
     }
@@ -1006,13 +1100,65 @@ export class Renderer {
       }
     }
     // Luminous-robot lights: a ring in the light's colour.
-    if (this.options.showLights) {
+    if (this.options.showLights || this.options.memory !== "oblivious" && this.options.memory) {
+      const dashed = this.options.memory === "fsta";
+      ctx.save();
       for (let l = 1; l < LIGHTS.length; l++) {
-        const sp = this.sprite(LIGHTS[l], r + 2.5, dpr, { ring: r >= 2 ? 2 : 1 });
+        ctx.strokeStyle = LIGHTS[l]; ctx.lineWidth = r >= 2 ? 2 : 1;
+        if (dashed) ctx.setLineDash([3, 3]);
+        const sp = r < 64 ? this.sprite(LIGHTS[l], r + 2.5, dpr, { ring: ctx.lineWidth, dashed }) : null;
         for (let i = 0; i < n; i++) {
-          if (light[i] === l) ctx.drawImage(sp.canvas, snap(X(xy[2 * i]) - sp.half), snap(Y(xy[2 * i + 1]) - sp.half), sp.size, sp.size);
+          if (light[i] !== l || sight?.[i] === 3) continue;
+          const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]);
+          ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
+          if (sp) ctx.drawImage(sp.canvas, x - sp.half, y - sp.half, sp.size, sp.size);
+          else { ctx.beginPath(); ctx.arc(x, y, r + 2.5, 0, 2 * Math.PI); ctx.stroke(); }
         }
       }
+      ctx.restore();
+    }
+    const axes = frame.axes;
+    if (axes || this.options.selectedAxes) {
+      ctx.save();
+      for (let i = 0; i < n; i++) {
+        if (i !== selected && (!this.options.showAxes || !axes)) continue;
+        if (sight?.[i] === 3) continue;
+        const known = i === selected ? this.options.selectedAxes : null;
+        const a = axes?.[2 * i] ?? known?.[0], h = axes?.[2 * i + 1] ?? known?.[1];
+        if (!Number.isFinite(a)) continue;
+        const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), l = Math.max(r + 8, 14);
+        ctx.strokeStyle = this.theme.text; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l * Math.cos(a), y + l * Math.sin(a) * h); ctx.stroke();
+        ctx.strokeStyle = this.theme.textMuted; ctx.setLineDash(h < 0 ? [3, 3] : []);
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l * Math.sin(a), y - l * Math.cos(a) * h); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+    if (this.options.ids && this.options.ids !== "anonymous") {
+      ctx.save();
+      ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.lineWidth = 3; ctx.strokeStyle = this.theme.bg; ctx.fillStyle = this.theme.text;
+      const labeled = n <= LOD.outlines ? flags.keys() : [selected, this.hovered];
+      for (const i of labeled) {
+        if (i < 0 || sight?.[i] === 3) continue;
+        const label = this.options.ids === "unique" ? String(i) : i % 2 ? "B □" : "A ○";
+        const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]) - r - 6;
+        ctx.globalAlpha = shadows && sight[i] === 2 ? 0.35 : 1;
+        ctx.strokeText(label, x, y); ctx.fillText(label, x, y);
+      }
+      ctx.restore();
+    }
+    if (frame.members?.length) {
+      ctx.save();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = this.theme.accent;
+      ctx.beginPath();
+      for (const i of frame.members) {
+        const x = X(xy[2 * i]), y = Y(xy[2 * i + 1]), R = Math.max(r, 3) + 5;
+        ctx.moveTo(x + R, y); ctx.arc(x, y, R, 0, 2 * Math.PI);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Playing a turn at a time: name the robots, ring the one whose turn it is, and show where the
@@ -1229,7 +1375,7 @@ export class Renderer {
           const xi = xy[2 * i], yi = xy[2 * i + 1];
           ctx.strokeStyle = this.theme.allowed; ctx.fillStyle = this.theme.allowedFill; ctx.lineWidth = 1;
           for (let j = 0; j < n; j++) {
-            if (j === i || (flags[j] & 3) === STATE_CRASH) continue;
+            if (j === i || (flags[j] & 3) === STATE_CRASH || (sight && sight[j] !== 1)) continue;
             const dx = xy[2 * j] - xi, dy = xy[2 * j + 1] - yi;
             if (dx * dx + dy * dy > V * V) continue;
             ctx.beginPath(); ctx.arc(X(xi + dx / 2), Y(yi + dy / 2), (V / 2) * s, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
@@ -1248,6 +1394,13 @@ export class Renderer {
           ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
           ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
           ctx.setLineDash([]);
+          if (fault[i] === 5) {
+            const a = Math.atan2(ty - y, tx - x);
+            const bx = x + r * Math.cos(a), by = y + r * Math.sin(a), dx = 5 * Math.sin(a), dy = 5 * Math.cos(a);
+            ctx.strokeStyle = COLORS[C.mobility].fill;
+            ctx.beginPath(); ctx.moveTo(bx - dx, by + dy); ctx.lineTo(bx + dx, by - dy); ctx.stroke();
+            ctx.strokeStyle = this.theme.accent;
+          }
           ctx.beginPath(); ctx.moveTo(tx - 5, ty - 5); ctx.lineTo(tx + 5, ty + 5); ctx.moveTo(tx + 5, ty - 5); ctx.lineTo(tx - 5, ty + 5); ctx.stroke();
         }
       }

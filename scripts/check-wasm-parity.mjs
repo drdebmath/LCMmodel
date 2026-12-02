@@ -37,11 +37,10 @@ for (const file of readdirSync(join(root, "fixtures")).filter((f) => f.endsWith(
   if (!same || !python) failures++;
   console.log(`${same && python ? "ok  " : "FAIL"} ${file.padEnd(26)} events=${wasm.events} time wasm=${wasm.time} native=${out.time} python=${fx.final.time}`);
 }
-// Sequential runs have no Python original, so they are checked against each
-// other only: the browser build and the native build must agree on everything.
-const STOPPED = { 2: "Ended", 3: "MaxEvents", 4: "MaxTime", 5: "Stalled", 6: "MaxTurns" };
+// For newer models, the browser build and the native build must agree.
+const STOPPED = { 2: "Ended", 3: "MaxEvents", 4: "MaxTime", 5: "Stalled", 6: "MaxTurns", 8: "MaxRounds" };
 const seq = (over) => ({ scheduler: "sequential", max_events: 2_000_000, ...over });
-const SEQUENTIAL = {
+const ADDITIONAL = {
   seq_gathering_round_robin: seq({ num_of_robots: 40, random_seed: 3 }),
   seq_sec_random_order_no_gap: seq({ algorithm: "SEC", num_of_robots: 40, activation_order: "random", turn_gap: "none", random_seed: 4 }),
   seq_nonrigid_random_stop: seq({ num_of_robots: 30, rigid_movement: false, delta: 8, stop_policy: "random", robot_speeds: 5, random_seed: 5 }),
@@ -57,18 +56,25 @@ const SEQUENTIAL = {
   seq_sqpf_star_stacked: seq({ algorithm: "SqPatternFormation", target_pattern: "star", num_of_robots: 13, multiplicities: 1, multiplicity_size: 2, rigid_movement: false, delta: 6, stop_policy: "random", activation_order: "random", random_seed: 13 }),
   seq_sqpf_square_custom: seq({ algorithm: "SqPatternFormation", target_points: [[0, 0], [10, 0], [10, 10], [0, 10]], num_of_robots: 7, rigid_movement: false, delta: 4, stop_policy: "delta", random_seed: 14 }),
   async_nonrigid_delta: { algorithm: "SEC", num_of_robots: 30, rigid_movement: false, delta: 5, max_events: 2_000_000, random_seed: 9 },
+  ssync_explicit_then_round_robin: { num_of_robots: 3, initial_positions: [[-20, 0], [0, 7], [15, 0]], scheduler: "ssync",
+    ssync_policy: "round_robin", turn_gap: "none", rounds: [[2, 0], [1]], max_rounds: 5 },
+  ssync_adversarial_plane_models: { num_of_robots: 4, initial_positions: [[-15, 0], [0, 0], [15, 0], [0, 8]], scheduler: "ssync",
+    ssync_policy: "adversarial", ssync_fairness: 2, max_rounds: 7, body_model: "fat", robot_radius: 1,
+    obstructed_visibility: true, view_model: { kind: "adversarial_defected", max_dropped: 1 },
+    frames: "one_axis", memory_model: "lights", light_palette_size: 6, ids: "homonymous",
+    num_of_faults: 1, fault_type: "mobility", mobility_fault_until: 2 },
 };
-for (const [name, config] of Object.entries(SEQUENTIAL)) {
+for (const [name, config] of Object.entries(ADDITIONAL)) {
   const sim = new WasmSimulation(JSON.stringify(config));
   let code;
   while ((code = sim.advance(1 << 20, Infinity)) === 0);
   const wasm = { events: sim.event_count(), time: sim.time(), terminated: sim.terminated_count(), turns: sim.turn_count(),
-    epochs: sim.epochs_completed(), stopped: STOPPED[code] };
+    epochs: sim.epochs_completed(), rounds: sim.in_rounds() ? sim.round_count() : undefined, stopped: STOPPED[code] };
   sim.free();
   const path = join(scratch, `${name}.json`);
   writeFileSync(path, JSON.stringify(config));
   const out = JSON.parse(execFileSync(native, ["run", path], { encoding: "utf8" }));
-  const same = ["events", "time", "terminated", "turns", "epochs", "stopped"].every((k) => wasm[k] === out[k]);
+  const same = ["events", "time", "terminated", "turns", "epochs", "rounds", "stopped"].every((k) => wasm[k] === out[k]);
   if (!same) failures++;
   console.log(`${same ? "ok  " : "FAIL"} ${name.padEnd(30)} events=${wasm.events} turns=${wasm.turns} epochs=${wasm.epochs} ${wasm.stopped}${same ? "" : `  native=${JSON.stringify(out)}`}`);
 }

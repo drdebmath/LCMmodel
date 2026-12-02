@@ -2,7 +2,7 @@
 //! the caller and reused, so a browser worker can transfer them each frame.
 
 use crate::algorithm::TaskColor;
-use crate::robots::RobotState;
+use crate::robots::{FaultKind, RobotState};
 use crate::sim::Simulation;
 
 pub const FLAG_FROZEN: u8 = 1 << 2;
@@ -68,8 +68,16 @@ impl Simulation {
                 frame.target[2 * i + 1] = f32::NAN;
             }
             frame.flags[i] = flags;
-            frame.light[i] = r.light[i].map_or(0, |l| l as u8);
-            frame.fault[i] = r.fault[i] as u8;
+            frame.light[i] = if self.memory_model() == crate::MemoryModel::Oblivious {
+                r.light[i].map_or(0, |l| l as u8)
+            } else {
+                r.color[i] + 1
+            };
+            frame.fault[i] = if r.fault[i] == FaultKind::Mobility && !self.mobility_blocked(i, t) {
+                0
+            } else {
+                r.fault[i] as u8
+            };
             frame.task[i] = match r.task[i] {
                 None => 0,
                 Some(TaskColor::Red) => 1,

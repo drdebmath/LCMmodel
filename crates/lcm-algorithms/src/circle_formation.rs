@@ -45,6 +45,7 @@ impl Algorithm for CircleFormation {
                 target: me,
                 terminate: true,
                 overlay: OverlayUpdate::Clear,
+                color: None,
             };
         }
 
@@ -58,6 +59,7 @@ impl Algorithm for CircleFormation {
                 target: me,
                 terminate: true,
                 overlay: OverlayUpdate::Clear,
+                color: None,
             };
         }
 
@@ -73,6 +75,7 @@ impl Algorithm for CircleFormation {
                 target: closest_on_circle(circle, me),
                 terminate,
                 overlay: OverlayUpdate::Set(circle),
+                color: None,
             };
         }
 
@@ -108,6 +111,7 @@ impl Algorithm for CircleFormation {
             target,
             terminate,
             overlay: OverlayUpdate::Set(circle),
+            color: None,
         }
     }
 }
@@ -301,6 +305,8 @@ mod tests {
             position: pts[me_index],
             view: &view,
             model: &m,
+            memory_model: Default::default(),
+            light_palette_size: 0,
         };
         let mut rng = Rng::new(1);
         let mut scratch = Scratch::default();

@@ -18,6 +18,7 @@ pub enum FaultKind {
     Byzantine = 2,
     Omission = 3,
     Delay = 4,
+    Mobility = 5,
 }
 
 /// Luminous-robot light, set by the model per phase.
@@ -46,6 +47,8 @@ pub struct Robots {
     pub terminated: Vec<bool>,
     pub fault: Vec<FaultKind>,
     pub light: Vec<Option<Light>>,
+    pub color: Vec<u8>,
+    pub label: Vec<Option<u32>>,
     pub last_light_time: Vec<f64>,
     pub algo: Vec<u8>,
     pub task: Vec<Option<TaskColor>>,
@@ -68,6 +71,8 @@ impl Robots {
             terminated: vec![false; n],
             fault: vec![FaultKind::None; n],
             light: vec![None; n],
+            color: vec![0; n],
+            label: vec![None; n],
             last_light_time: vec![-1.0; n],
             algo: vec![0; n],
             task: vec![None; n],

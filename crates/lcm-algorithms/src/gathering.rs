@@ -32,6 +32,7 @@ impl Algorithm for Gathering {
             target,
             terminate,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 

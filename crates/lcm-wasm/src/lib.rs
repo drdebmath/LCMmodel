@@ -446,6 +446,10 @@ impl WasmSimulation {
             "frozen": r.frozen[i],
             "terminated": r.terminated[i],
             "fault": format!("{:?}", r.fault[i]),
+            "mobility_blocked": self.sim.mobility_blocked(i, self.display_time()),
+            "label": r.label[i],
+            "color": (self.sim.memory_model() != lcm_core::MemoryModel::Oblivious).then_some(r.color[i]),
+            "axes": self.sim.last_frames()[i].map(|f| [f.angle, if f.reflect { -1.0 } else { 1.0 }]),
             "light": r.light[i].map(|l| format!("{l:?}")),
             "task": r.task[i].map(|t| format!("{t:?}")),
             "target": point(r.target[i]),
@@ -456,6 +460,25 @@ impl WasmSimulation {
             "circle": r.overlay[i].map(|c| [c.center.x, c.center.y, c.radius]),
         })
         .to_string()
+    }
+
+    /// Current view of one robot, using the same filters as Compute.
+    pub fn inspect_sight(&mut self, i: u32) -> js_sys::Uint8Array {
+        let t = self.display_time();
+        js_sys::Uint8Array::from(self.sim.inspect_sight(i as usize, t))
+    }
+
+    /// Most recently used private axes, one (angle, handedness) pair per robot.
+    pub fn private_axes(&self) -> Vec<f32> {
+        self.sim
+            .last_frames()
+            .iter()
+            .flat_map(|f| {
+                f.map_or([f32::NAN, 1.0], |f| {
+                    [f.angle as f32, if f.reflect { -1.0 } else { 1.0 }]
+                })
+            })
+            .collect()
     }
 
     /// Every robot at the current time as CSV, in full precision.

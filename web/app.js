@@ -378,8 +378,16 @@ function newRun({ quiet = false, keepView = false } = {}) {
   renderer.options.compassError = c.frames === "compass" ? c.compass_error : 0;
   renderer.options.frames = c.frames; // the robots' axes in this run (the inspector's local view)
   // "Who sees whom" means something only when robots see just a part of the swarm.
-  const limitedSight = c.visibility_radius != null;
+  renderer.options.diskRadius = c.body_model === "fat" ? c.robot_radius : 0;
+  renderer.options.occlusionRadius = Math.max(c.robot_radius, 10 ** -c.threshold_precision);
+  renderer.options.filteredSight = c.obstructed_visibility || c.view_model.kind !== "full";
+  renderer.options.opaque = c.obstructed_visibility;
+  renderer.options.shadows = c.obstructed_visibility && !renderer.options.links;
+  renderer.options.memory = c.memory_model;
+  renderer.options.ids = c.ids;
+  const limitedSight = c.visibility_radius != null || renderer.options.filteredSight;
   $("links").hidden = !limitedSight;
+  $("links").setAttribute("aria-pressed", String(renderer.options.links || renderer.options.shadows));
   if (!limitedSight && renderer.options.links) setLinks(false);
   renderer.options.allowedRegion = c.algorithm === "GoToCenter";
   renderer.options.multiplicities = Boolean(algorithms.find((a) => a.key === c.algorithm)?.multiplicities);
@@ -507,7 +515,10 @@ const GTC_SEQUENTIAL = { scheduler: "sequential", turn_gap: "none", rigid_moveme
 const TWO_PAIRS = "-64, 0\n-64, 0\n64, 0\n64, 0";
 const PAIR_AND_ONE = "-60, 0\n-60, 0\n60, 0";
 const SQ = { open_world: true, pattern: "custom", turn_gap: "none", robot_speeds: 20, unlimited_visibility: true, num_of_faults: 0, frames: "global", schedule_text: "" };
-const EXAMPLE_BASE = { max_turns: 0, max_rounds: 0, schedule_text: "", threshold_precision: 5 };
+const EXAMPLE_BASE = { max_turns: 0, max_rounds: 0, schedule_text: "", threshold_precision: 5,
+  body_model: "point", view_model: "full", memory_model: "oblivious", ids: "anonymous", ssync_policy: "random" };
+const PLANE_AXES = { ...SQ, custom: "-90, 0\n0, 0\n90, 0\n0, 75", scheduler: "ssync",
+  obstructed_visibility: false, multiplicities: 0, max_rounds: 6 };
 const EXAMPLES = {
   SqGathering: [
     { label: "Rendezvous: two robots", note: "κ = 0: the active robot walks to the other one",
@@ -526,6 +537,20 @@ const EXAMPLES = {
       set: { open_world: true, pattern: "cloud", num_of_robots: 20, spread: 120, scheduler: "ssync", ssync_probability: 0.3, turn_gap: "none", rigid_movement: true, schedule_text: "" } },
     { label: "Robots block the view", note: "Obstructed visibility, robot radius 4",
       set: { open_world: true, pattern: "line", num_of_robots: 8, size: 300, scheduler: "sequential", turn_gap: "none", obstructed_visibility: true, robot_radius: 4, rigid_movement: true } },
+    { label: "Disk bodies", note: "Robots stop before their disks touch",
+      set: { ...PLANE_AXES, body_model: "fat", body_radius: 15 } },
+    { label: "One-axis frames", note: "Robots share +X and can disagree on which way +Y points",
+      set: { ...PLANE_AXES, frames: "one_axis" } },
+    { label: "Defected view", note: "Select a robot to see its farthest neighbour marked with a dashed circle",
+      set: { ...PLANE_AXES, view_model: "distance_defected" } },
+    ...[["fsta", "FSTA", "Own colour only"], ["fcom", "FCOM", "Others’ colours only"], ["lights", "Lights", "All visible colours"]]
+      .map(([memory_model, label, note]) => ({ label, note, set: { ...PLANE_AXES, memory_model } })),
+    { label: "Mobility fault", note: "One robot can Look and Compute but cannot move",
+      set: { ...PLANE_AXES, num_of_faults: 1, fault_type: "mobility", mobility_fault_until: 0 } },
+    { label: "Homonymous labels", note: "Visible A and B labels are shared",
+      set: { ...PLANE_AXES, ids: "homonymous" } },
+    { label: "Adversarial SSYNC", note: "Explicit subsets alternate across rounds",
+      set: { ...PLANE_AXES, schedule_text: "0 2 | 1 3", schedule_repeat: "repeat" } },
   ],
   CompassGathering: [
     { label: "Static compass, φ = 60°", note: "Always gathers while the error stays below 90°. Red needles show where each robot thinks north is",
@@ -575,6 +600,7 @@ let activeExample = -1;
 let before = null; // { values, links }
 function setLinks(on) {
   renderer.options.links = on;
+  renderer.options.shadows = false;
   $("links").setAttribute("aria-pressed", String(on));
 }
 function renderExamplesMenu() {
@@ -749,6 +775,13 @@ function showEndNote(kind, f = renderer.frame) {
 function updateCaption(f) {
   const el = $("turn_caption"), w = f.walk;
   if (!w) {
+    if (f.unit === "round" && f.members?.length && f.stop === "running") {
+      el.hidden = false;
+      endNote = null;
+      const html = `<div class="cap-head">Round ${f.turns} · ${f.members.length} of ${f.robots} robots active</div>`;
+      if (el.innerHTML !== html) el.innerHTML = html;
+      return;
+    }
     // A run that is over, in a view that is zoomed in on the swarm or played a turn at a time: say so, because
     // grey robots a long way apart on screen can look like a failure when they are a hair apart in fact.
     stepOfNumbers = ulpOf(Math.max(Math.abs(f.originX ?? 0), Math.abs(f.originY ?? 0)));
@@ -1086,8 +1119,10 @@ document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 $("links").addEventListener("click", toggleLinks);
 function toggleLinks() {
   if ($("links").hidden) return;  // unlimited sight: everyone sees everyone, so there is nothing to show
-  renderer.options.links = !renderer.options.links;
-  $("links").setAttribute("aria-pressed", String(renderer.options.links));
+  const { links, shadows, opaque } = renderer.options;
+  renderer.options.links = !links && !shadows;
+  renderer.options.shadows = opaque && links;
+  $("links").setAttribute("aria-pressed", String(renderer.options.links || renderer.options.shadows));
   renderer.requestDraw();
 }
 
@@ -1302,7 +1337,11 @@ const shortcuts = createShortcuts({
     { label: "Zoom in / out (or scroll)",
       keys: [{ key: "+", run: () => renderer.zoomAt(1.25) }, { key: "=", run: () => renderer.zoomAt(1.25), hidden: true }, { key: "-", run: () => renderer.zoomAt(0.8) }] },
     { label: "Pan · click a robot to inspect it", show: "Drag" },
-    { label: "Show who sees whom (limited visibility)", keys: [{ key: "v", run: toggleLinks }] },
+    { label: "Cycle visibility links and shadows", keys: [{ key: "v", run: toggleLinks }] },
+    { label: "Toggle private axes", keys: [{ key: "c", run: () => {
+      renderer.options.showAxes = !renderer.options.showAxes;
+      renderer.requestDraw();
+    } }] },
     { label: "Motion trails (paths) on / off", keys: [{ key: "p", run: toggleTrails }] },
     { label: "Scenario editor: click to add, drag to move, Shift + click to stack, Alt + click to remove", keys: [{ key: "d", run: () => setEditor(!editor.on) }] },
     { label: "Play the adversary: click a robot, then Enter (or click its path to stop it)", keys: [{ key: "a", run: () => setAdversary(!adversary.on) }] },

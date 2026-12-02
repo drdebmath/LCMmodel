@@ -66,6 +66,8 @@ const ready = (async () => {
   wasm = module;
 })();
 let sim = null;
+let privateAxes = false;
+let filteredSight = false;
 let playing = false;
 let stop = "running";
 let mutualVisibility = false; // the run is MutualVisibility: count who sees everyone once it is over
@@ -260,6 +262,7 @@ function postFrame(extra = {}) {
     members: sim.in_rounds() ? Array.from(sim.round_members()) : null,
     awaiting: sim.awaiting_schedule(),
     compass: n <= 2000 && sim.compass ? Array.from(sim.compass()) : null,
+    axes: privateAxes && n <= 200 ? sim.private_axes() : null,
     deferred: sim.deferred_looks ? sim.deferred_looks() : 0,
     // Mutual visibility, once the run is over: how many robots see all the others (a Look each, so only then).
     seeing: mutualVisibility && stop !== "running" ? (seeing ??= sim.seeing_everyone()) : null,
@@ -313,7 +316,10 @@ self.onmessage = async ({ data }) => {
         break;
       case "start":
         sim?.free();
+        sim = null;
         sim = new wasm.WasmSimulation(JSON.stringify(data.config));
+        privateAxes = ["rotated", "disoriented", "one_axis"].includes(data.config.frames);
+        filteredSight = data.config.obstructed_visibility || (data.config.view_model?.kind ?? "full") !== "full";
         patternClosed = data.config.target_pattern !== "line";
         sqpfRun = data.config.algorithm === "SqPatternFormation";
         mutualVisibility = data.config.algorithm === "MutualVisibility";
@@ -350,6 +356,7 @@ self.onmessage = async ({ data }) => {
           const info = JSON.parse(sim.robot_info(data.id));
           // A Look costs a pass over the swarm (more for some algorithms): only for small swarms.
           if (info && sim.robot_count() <= 2000) info.why = sim.explain(data.id) ?? null;
+          if (info && filteredSight) info.sight = sim.inspect_sight(data.id);
           self.postMessage({ type: "robot", id: data.id, seq: data.seq, info });
         }
         break;

@@ -2,10 +2,13 @@
 //! (docs/core-schema.md §5), plus the schedulers the original lacks:
 //! sequential (one robot per turn) and SSYNC/FSYNC rounds.
 
-use crate::algorithm::{Algorithm, Assignment, Look, Model, OverlayUpdate, Plan, Scratch, View};
+use crate::algorithm::{
+    Algorithm, Assignment, Decision, Look, Model, OverlayUpdate, Plan, Scratch, View,
+};
 use crate::config::{
-    Activation, ActivationOrder, ConfigError, FaultSelection, Frames, ScheduleEnd, SchedulerKind,
-    SimConfig, StopPolicy, TurnGap,
+    Activation, ActivationOrder, BodyModel, ConfigError, FaultSelection, Frames, IdModel,
+    MemoryModel, ScheduleEnd, SchedulerKind, SimConfig, SsyncPolicy, StopPolicy, TurnGap,
+    ViewModel,
 };
 use crate::event::{Event, EventKind, EventQueue};
 use crate::geom::{dist, interpolate, Circle, Point};
@@ -117,6 +120,8 @@ struct Rounds {
     gap: TurnGap,
     probability: f64,
     fairness: u32,
+    policy: SsyncPolicy,
+    next_robot: usize,
     /// Rounds in a row each robot has been left out of (SSYNC).
     idle: Vec<u32>,
     list: Option<Vec<Vec<usize>>>,
@@ -158,6 +163,7 @@ struct RoundSnapshot {
     state: Vec<RobotState>,
     terminated: Vec<bool>,
     frozen: Vec<bool>,
+    colors: Vec<u8>,
 }
 
 pub struct Simulation {
@@ -209,6 +215,15 @@ pub struct Simulation {
     obstructed: bool,
     robot_radius: f64,
     positions: Vec<Point>,
+    body_model: BodyModel,
+    memory_model: MemoryModel,
+    light_palette_size: u8,
+    view_model: ViewModel,
+    view_seed: u64,
+    looks: Vec<u64>,
+    sight: Vec<u8>,
+    mobility_fault_until: Option<f64>,
+    local_frames: Vec<Option<LocalFrame>>,
 }
 
 const ALL_FAULTS: [FaultKind; 4] = [
@@ -231,6 +246,9 @@ impl Simulation {
         }
         let positions = config.resolve_positions();
         let n = positions.len();
+        if config.body_model == BodyModel::Fat {
+            crate::body::check_start(&positions, 2.0 * config.robot_radius)?;
+        }
         let (width_bound, height_bound) = config.bounds();
         let precision = config.threshold_precision;
         let model = Model {
@@ -243,6 +261,13 @@ impl Simulation {
         };
         let mut rng = Rng::new(config.random_seed);
         let mut robots = Robots::new(&positions, config.robot_speeds);
+        for (i, label) in robots.label.iter_mut().enumerate() {
+            *label = match config.ids {
+                IdModel::Anonymous => None,
+                IdModel::Homonymous => Some(robot_id_u32(i % 2)),
+                IdModel::Unique => Some(robot_id_u32(i)),
+            };
+        }
 
         if let Assignment::Random(choices) = &plan.assignment {
             for i in 0..n {
@@ -264,6 +289,7 @@ impl Simulation {
                     FaultSelection::Byzantine => FaultKind::Byzantine,
                     FaultSelection::Omission => FaultKind::Omission,
                     FaultSelection::Delay => FaultKind::Delay,
+                    FaultSelection::Mobility => FaultKind::Mobility,
                     FaultSelection::Mixed => ALL_FAULTS[j % ALL_FAULTS.len()],
                 };
                 robots.fault[i] = fault;
@@ -313,6 +339,9 @@ impl Simulation {
             stop_fraction: config.stop_fraction,
             // A silent epoch proves a stall only for deterministic robots.
             stall_check: config.num_of_faults == 0
+                && config.memory_model == MemoryModel::Oblivious
+                && !matches!(config.view_model, ViewModel::AdversarialDefected { .. })
+                && config.rounds.is_none()
                 && !plan.algorithms.iter().any(|a| a.randomized()),
             stalled: false,
             max_turns: config.max_turns,
@@ -350,6 +379,8 @@ impl Simulation {
                 gap: config.turn_gap,
                 probability: config.ssync_probability,
                 fairness: config.ssync_fairness,
+                policy: config.ssync_policy,
+                next_robot: 0,
                 idle: vec![0; n],
                 list: config.rounds.clone(),
                 end: config.schedule_end,
@@ -385,6 +416,19 @@ impl Simulation {
             obstructed: config.obstructed_visibility,
             robot_radius: config.robot_radius,
             positions: Vec::new(),
+            body_model: config.body_model,
+            memory_model: config.memory_model,
+            light_palette_size: if config.memory_model == MemoryModel::Oblivious {
+                0
+            } else {
+                config.light_palette_size
+            },
+            view_model: config.view_model,
+            view_seed: config.random_seed ^ 0xD1B5_4A32_D192_ED03,
+            looks: vec![0; n],
+            sight: Vec::new(),
+            mobility_fault_until: config.mobility_fault_until,
+            local_frames: vec![None; n],
         };
         if sim.frames == Frames::Compass {
             let phi = sim.compass_error;
@@ -526,16 +570,16 @@ impl Simulation {
             return None;
         }
         let me_index = self.build_view(i, self.now);
-        let position = self.robots.pos[i];
+        let position = self.position_at(i, self.now);
         let mut rng = self.rng.clone();
         let mut frame_rng = self.frame_rng.clone();
         let compass = self.compass.get(i).copied();
-        let (target, _, _) = self.compute_in_frame(i, me_index, position, &mut rng, &mut frame_rng);
+        let (decision, _) = self.compute_in_frame(i, me_index, position, &mut rng, &mut frame_rng);
         // A dynamic compass drew a deviation for this preview only.
         if let Some(c) = compass {
             self.compass[i] = c;
         }
-        Some(target)
+        Some(decision.target)
     }
 
     /// Why robot `i` would do what it does if it looked now, in the words of
@@ -551,7 +595,7 @@ impl Simulation {
             return None;
         }
         let me_index = self.build_view(i, self.now);
-        let position = self.robots.pos[i];
+        let position = self.position_at(i, self.now);
         let mut frame_rng = self.frame_rng.clone();
         let compass = self.compass.get(i).copied();
         let (text, _) = self.in_frame(i, me_index, position, &mut frame_rng, |a, look, scratch| {
@@ -800,32 +844,67 @@ impl Simulation {
                 rounds.progress = true;
             }
         }
-        if self.globally_terminated() {
+        if self.rounds.as_ref().is_none_or(|r| r.pending == 0) && self.globally_terminated() {
             self.ended = true;
             return info(StepOutcome::Ended);
         }
         info(outcome)
     }
 
-    /// The snapshot robot `i` takes at `t`, filtered by its visibility (and,
-    /// with obstructed visibility, by the robots in the way). In a round,
-    /// flags are those from the start of the round.
+    /// Current view classification for the inspector. Codes: 0 out of range,
+    /// 1 visible, 2 occluded, 3 dropped. The next-look defect draw is unchanged.
+    pub fn inspect_sight(&mut self, i: usize, t: f64) -> &[u8] {
+        self.sight.clear();
+        if i < self.robots.len() {
+            self.sight.resize(self.robots.len(), 0);
+            self.build_view_at(i, t, true);
+        }
+        &self.sight
+    }
+
+    #[must_use]
+    pub fn last_frames(&self) -> &[Option<LocalFrame>] {
+        &self.local_frames
+    }
+
+    #[must_use]
+    pub fn mobility_blocked(&self, i: usize, t: f64) -> bool {
+        self.robots.fault[i] == FaultKind::Mobility
+            && self.mobility_fault_until.is_none_or(|until| t < until)
+    }
+
+    #[must_use]
+    pub fn memory_model(&self) -> MemoryModel {
+        self.memory_model
+    }
+
     fn build_view(&mut self, i: usize, t: f64) -> usize {
-        let me = self.robots.pos[i];
+        self.build_view_at(i, t, false)
+    }
+
+    /// Range and occlusion filter the snapshot before any view defect.
+    fn build_view_at(&mut self, i: usize, t: f64, inspect: bool) -> usize {
+        let me = self.position_at(i, t);
         let visibility = self.model.visibility;
         let unlimited = visibility == f64::INFINITY;
         let eps = self.model.eps;
-        if self.snapshot.is_none() && !self.obstructed {
-            // The common case (async and sequential runs): the original loop, kept tight.
+        let r = &self.robots;
+        let labeled = r.label[i].is_some();
+        if !inspect
+            && !labeled
+            && self.light_palette_size == 0
+            && self.snapshot.is_none()
+            && !self.obstructed
+            && self.view_model == ViewModel::Full
+        {
             self.view.clear();
             let mut me_index = 0;
-            for j in 0..self.robots.len() {
-                let p = self.robots.position_at(j, t, eps);
+            for j in 0..r.len() {
+                let p = r.position_at(j, t, eps);
                 if unlimited || dist(me, p) <= visibility {
                     if j == i {
                         me_index = self.view.len();
                     }
-                    let r = &self.robots;
                     self.view
                         .push(robot_id_u32(j), p, r.state[j], r.terminated[j], r.frozen[j]);
                 }
@@ -840,28 +919,83 @@ impl Simulation {
         }
         self.view.clear();
         let mut me_index = 0;
-        for j in 0..self.robots.len() {
-            let p = self.robots.position_at(j, t, eps);
-            if !(unlimited || dist(me, p) <= visibility) {
+        for j in 0..r.len() {
+            let p = r.position_at(j, t, eps);
+            if j != i && !(unlimited || dist(me, p) <= visibility) {
                 continue;
             }
             if j != i && self.obstructed && self.hidden(i, me, j, p) {
+                if inspect {
+                    self.sight[j] = 2;
+                }
                 continue;
+            }
+            if inspect {
+                self.sight[j] = 1;
             }
             if j == i {
                 me_index = self.view.len();
             }
-            let (state, terminated, frozen) = match &self.snapshot {
-                Some(s) => (s.state[j], s.terminated[j], s.frozen[j]),
-                None => {
-                    let r = &self.robots;
-                    (r.state[j], r.terminated[j], r.frozen[j])
-                }
-            };
+            let (state, terminated, frozen) = self
+                .snapshot
+                .as_ref()
+                .map_or((r.state[j], r.terminated[j], r.frozen[j]), |s| {
+                    (s.state[j], s.terminated[j], s.frozen[j])
+                });
             self.view
                 .push(robot_id_u32(j), p, state, terminated, frozen);
+            if labeled {
+                self.view.labels.push(r.label[j]);
+            }
+            if self.memory_model != MemoryModel::Oblivious {
+                let visible = match self.memory_model {
+                    MemoryModel::Oblivious => false,
+                    MemoryModel::Fsta => j == i,
+                    MemoryModel::Fcom => j != i,
+                    MemoryModel::Lights => true,
+                };
+                self.view.colors.push(
+                    visible.then(|| self.snapshot.as_ref().map_or(r.color[j], |s| s.colors[j])),
+                );
+            }
         }
-        me_index
+        let max_dropped = match self.view_model {
+            ViewModel::Full => return me_index,
+            ViewModel::PointsDefected { max_dropped }
+            | ViewModel::DistanceDefected { max_dropped }
+            | ViewModel::AdversarialDefected { max_dropped } => max_dropped,
+        }
+        .min(self.view.len() - 1);
+        if max_dropped == 0 {
+            return me_index;
+        }
+
+        let mut order: Vec<_> = (0..self.view.len()).filter(|&k| k != me_index).collect();
+        if matches!(self.view_model, ViewModel::AdversarialDefected { .. }) {
+            let seed =
+                self.view_seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.looks[i];
+            Rng::new(seed).shuffle(&mut order);
+        } else {
+            let farthest = matches!(self.view_model, ViewModel::DistanceDefected { .. });
+            order.sort_by(|&a, &b| {
+                let da = dist(me, self.view.pos[a]);
+                let db = dist(me, self.view.pos[b]);
+                if farthest {
+                    db.total_cmp(&da)
+                } else {
+                    da.total_cmp(&db)
+                }
+            });
+        }
+        let mut keep = vec![true; self.view.len()];
+        for &k in &order[..max_dropped] {
+            keep[k] = false;
+            if inspect {
+                self.sight[self.view.id[k] as usize] = 3;
+            }
+        }
+        self.view.retain(&keep);
+        me_index - keep[..me_index].iter().filter(|&&k| !k).count()
     }
 
     /// Obstructed visibility: some other robot stands on the segment from
@@ -907,6 +1041,8 @@ impl Simulation {
                 position,
                 view: &self.view,
                 model: &self.model,
+                memory_model: self.memory_model,
+                light_palette_size: self.light_palette_size,
             };
             return (f(algorithm, &look, &mut self.scratch), None);
         }
@@ -923,6 +1059,8 @@ impl Simulation {
                 scale: 1.0,
                 reflect: false,
             }
+        } else if self.frames == Frames::OneAxis {
+            LocalFrame::one_axis(position, frame_rng)
         } else {
             LocalFrame::random(position, frame_rng, self.frames == Frames::Rotated)
         };
@@ -944,13 +1082,15 @@ impl Simulation {
             position: Point::new(0.0, 0.0),
             view: &self.view,
             model: &model,
+            memory_model: self.memory_model,
+            light_palette_size: self.light_palette_size,
         };
         (f(algorithm, &look, &mut self.scratch), Some(frame))
     }
 
     /// Robot `i`'s Compute on the view just built, in its own frame when
     /// frames are on: the destination and circle come back in global
-    /// coordinates. Returns `(target, terminate, overlay)`.
+    /// coordinates.
     fn compute_in_frame(
         &mut self,
         i: usize,
@@ -958,21 +1098,22 @@ impl Simulation {
         position: Point,
         rng: &mut Rng,
         frame_rng: &mut Rng,
-    ) -> (Point, bool, OverlayUpdate) {
-        let (d, frame) = self.in_frame(i, me_index, position, frame_rng, |a, look, scratch| {
+    ) -> (Decision, Option<LocalFrame>) {
+        let (mut d, frame) = self.in_frame(i, me_index, position, frame_rng, |a, look, scratch| {
             a.compute(look, rng, scratch)
         });
         let Some(frame) = frame else {
-            return (d.target, d.terminate, d.overlay);
+            return (d, None);
         };
-        let overlay = match d.overlay {
+        d.overlay = match d.overlay {
             OverlayUpdate::Set(c) => OverlayUpdate::Set(Circle::new(
                 frame.to_global(c.center),
                 c.radius / frame.scale,
             )),
             other => other,
         };
-        (frame.to_global(d.target), d.terminate, overlay)
+        d.target = frame.to_global(d.target);
+        (d, Some(frame))
     }
 
     /// `Robot.look` followed by the LOOK branch of `handle_event`.
@@ -997,6 +1138,11 @@ impl Simulation {
                 state: r.state.clone(),
                 terminated: r.terminated.clone(),
                 frozen: r.frozen.clone(),
+                colors: if self.light_palette_size > 0 {
+                    r.color.clone()
+                } else {
+                    Vec::new()
+                },
             });
             for &m in &members {
                 self.decide(m, t);
@@ -1017,6 +1163,8 @@ impl Simulation {
     /// Look and Compute: sets robot `i`'s target and flags.
     fn decide(&mut self, i: usize, t: f64) {
         let me_index = self.build_view(i, t);
+        self.looks[i] = self.looks[i].wrapping_add(1);
+        let mobility_blocked = self.mobility_blocked(i, t);
         let r = &mut self.robots;
         r.state[i] = RobotState::Look;
         r.set_light(i, Light::Blue, t);
@@ -1049,12 +1197,17 @@ impl Simulation {
             // robot is done. Algorithms whose finished robots still matter
             // (a meeting point to walk to) opt out.
             let alone_stops = self.algorithms[usize::from(r.algo[i])].stops_when_alone();
-            if active <= 1 && alone_stops {
+            if active <= 1
+                && alone_stops
+                && self.memory_model == MemoryModel::Oblivious
+                && r.fault[i] != FaultKind::Mobility
+                && self.view_model == ViewModel::Full
+            {
                 r.frozen[i] = true;
                 r.terminated[i] = true;
                 self.wait(i, t);
             } else {
-                let (target, terminate, overlay) = if self.frames == Frames::Global {
+                let (decision, frame) = if self.frames == Frames::Global {
                     // The common case, as the original computes it.
                     let look = Look {
                         me: robot_id_u32(i),
@@ -1062,10 +1215,12 @@ impl Simulation {
                         position,
                         view: &self.view,
                         model: &self.model,
+                        memory_model: self.memory_model,
+                        light_palette_size: self.light_palette_size,
                     };
                     let algorithm = &self.algorithms[usize::from(self.robots.algo[i])];
                     let d = algorithm.compute(&look, &mut self.rng, &mut self.scratch);
-                    (d.target, d.terminate, d.overlay)
+                    (d, None)
                 } else {
                     let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
                     let mut frame_rng = std::mem::replace(&mut self.frame_rng, Rng::new(0));
@@ -1075,7 +1230,17 @@ impl Simulation {
                     self.frame_rng = frame_rng;
                     out
                 };
+                self.local_frames[i] = frame;
+                let Decision {
+                    target,
+                    terminate,
+                    overlay,
+                    color,
+                } = decision;
                 let r = &mut self.robots;
+                if let Some(color) = color.filter(|&c| c < self.light_palette_size) {
+                    r.color[i] = color;
+                }
                 r.target[i] = Some(target);
                 match overlay {
                     OverlayUpdate::Keep => {}
@@ -1089,7 +1254,7 @@ impl Simulation {
                     self.wait(i, t);
                 } else {
                     let omit = r.fault[i] == FaultKind::Omission && self.rng.random() < 0.5;
-                    if omit || dist(target, position) < self.model.eps {
+                    if omit || mobility_blocked || dist(target, position) < self.model.eps {
                         self.robots.frozen[i] = true;
                         self.wait(i, t);
                     } else {
@@ -1133,7 +1298,23 @@ impl Simulation {
             self.schedule_activation(t, i);
             return StepOutcome::Frozen;
         };
-        let goal = self.limited_target(i, destination);
+        let mut goal = self.limited_target(i, destination);
+        if self.body_model == BodyModel::Fat {
+            goal = crate::body::safe_goal(
+                &self.robots,
+                i,
+                t,
+                self.model.eps,
+                2.0 * self.robot_radius,
+                goal,
+            );
+            if goal == self.robots.pos[i] {
+                self.robots.frozen[i] = true;
+                self.wait(i, t);
+                self.schedule_activation(t, i);
+                return StepOutcome::Frozen;
+            }
+        }
         let r = &mut self.robots;
         r.stop[i] = (goal != destination).then_some(goal);
         r.state[i] = RobotState::Move;
@@ -1480,6 +1661,10 @@ impl Simulation {
         if alive.is_empty() {
             return;
         }
+        if rounds.max.is_some_and(|max| rounds.taken >= max) {
+            self.round_limit = true;
+            return;
+        }
         let mut members: Vec<usize> = Vec::new();
         let mut explicit = false;
         if let Some(list) = rounds.list.as_ref() {
@@ -1514,6 +1699,24 @@ impl Simulation {
         if !explicit {
             members = match rounds.kind {
                 SchedulerKind::Fsync => alive.clone(),
+                _ if rounds.policy == SsyncPolicy::RoundRobin => {
+                    let first = alive.partition_point(|&i| i < rounds.next_robot);
+                    let robot = alive.get(first).copied().unwrap_or(alive[0]);
+                    rounds.next_robot = robot + 1;
+                    vec![robot]
+                }
+                _ if rounds.policy == SsyncPolicy::Adversarial => {
+                    let overdue: Vec<_> = alive
+                        .iter()
+                        .copied()
+                        .filter(|&m| rounds.idle[m] >= rounds.fairness)
+                        .collect();
+                    if overdue.is_empty() {
+                        vec![alive[0]]
+                    } else {
+                        overdue
+                    }
+                }
                 _ => {
                     let mut chosen: Vec<usize> = alive
                         .iter()
@@ -1535,10 +1738,6 @@ impl Simulation {
         }
         for &m in &members {
             rounds.idle[m] = 0;
-        }
-        if rounds.max.is_some_and(|max| rounds.taken >= max) {
-            self.round_limit = true;
-            return;
         }
         rounds.taken += 1;
         let time = match rounds.gap {

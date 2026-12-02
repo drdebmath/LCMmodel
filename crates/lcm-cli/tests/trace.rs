@@ -205,3 +205,45 @@ fn bad_arguments_are_refused_with_a_message() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--trace needs a file name"));
 }
+
+#[test]
+fn ssync_explicit_subsets_then_round_robin_are_traced() {
+    let cfg = r#"{"num_of_robots":3,"initial_positions":[[-20,0],[0,7],[15,0]],
+      "scheduler":"ssync","ssync_policy":"round_robin","turn_gap":"none",
+      "rounds":[[2,0],[1]],"max_rounds":5}"#;
+    let (summary, trace) = run_traced(cfg, "explicit-ssync.jsonl", &[]);
+    assert_eq!(summary["rounds"], 5);
+    assert_eq!(summary["stopped"], "MaxRounds");
+    let looks: Vec<_> = records(&trace)
+        .into_iter()
+        .filter(|r| r["kind"] == "look")
+        .map(|r| (r["round"].as_u64().unwrap(), r["robot"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(looks, [(1, 0), (1, 2), (2, 1), (3, 0), (4, 1), (5, 2)]);
+    let (_, csv) = run_traced(cfg, "explicit-ssync.csv", &[]);
+    assert!(csv.lines().next().unwrap().ends_with(",round"));
+}
+
+#[test]
+fn ring_cli_follows_the_requested_round_robin_permutation() {
+    let cfg = config(
+        "ordered-ring.json",
+        r#"{"nodes":16,"robots":[0,2,6,10],"order":[3,1,0,2],"max_epochs":3}"#,
+    );
+    let out = lcm(&["ring", cfg.to_str().unwrap(), "--trace"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<_> = stdout.lines().collect();
+    let summary: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+    assert!(lines.len() > 5, "includes a second epoch: {stdout}");
+    for (i, row) in lines[..lines.len() - 1].iter().enumerate() {
+        let (_, after_robot) = row.split_once("robot").unwrap();
+        let (robot, _) = after_robot.split_once(':').unwrap();
+        assert_eq!(robot.trim().parse::<usize>().unwrap(), [3, 1, 0, 2][i % 4]);
+    }
+    assert_eq!(summary["turns"].as_u64().unwrap() as usize, lines.len() - 1);
+}

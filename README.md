@@ -1,6 +1,6 @@
 # LCM Simulator
 
-A simulator for **Look-Compute-Move (LCM) robots**: identical, oblivious point robots that repeatedly *look* at where the others are, *compute* a destination with their algorithm, and *move* towards it. You choose the algorithm, the scheduler (asynchronous or sequential), the visibility, the movement model and the faults, then watch the swarm or run it headless.
+A simulator for **Look-Compute-Move (LCM) robots**: robots that repeatedly *look* at where the others are, *compute* a destination with their algorithm, and *move* towards it. You choose the algorithm, the scheduler, visibility, body, memory, movement and faults, then watch the swarm or run it headless.
 
 The simulation core is written in Rust. It runs natively (command line, tests) and, compiled to WebAssembly, inside a background worker of the browser page, with no server and no GPU. It is deterministic: the same configuration and seed always give the same run, event for event. Its results were checked against recorded runs of the original Python implementation (kept as `fixtures/`).
 
@@ -32,9 +32,10 @@ Locally: `node scripts/serve.mjs`, then open <http://localhost:8000/> (the serve
 
 - **Robots** are points in the plane with a speed. Each is always in one of four states: waiting, looking, moving or crashed.
 - **Look** gives a robot a snapshot of the robots it can see (everyone, or those within a *visibility radius*), with optional **multiplicity detection** (it can tell when several robots share a point).
-- **Compute** runs the robot's algorithm on the snapshot. Robots are *oblivious*: nothing is remembered from one look to the next.
+- **Compute** runs the robot's algorithm on the snapshot. Robots are oblivious by default. FSTA gives each robot its own persistent colour, FCOM exposes colours only to other robots, and Lights exposes both.
 - **Move** walks towards the destination at the robot's speed. *Rigid* movement always arrives; *non-rigid* movement lets an adversary stop the robot after at least δ.
-- **Faults**: crash, Byzantine, omission and delay faults can be assigned to some robots, and robots can carry coloured lights (the luminous-robot model).
+- **Bodies and views**: disk bodies stop before contact, including during concurrent moves. Range, occlusion and deterministic view defects control which robots appear in a Look. Visible labels may be unique or shared.
+- **Faults**: crash, Byzantine, omission, delay and mobility faults can be assigned to some robots. A mobility fault prevents motion while the robot continues to Look and Compute. It can have a recovery time.
 - **Starts**: random in a box, exact coordinates, or generated shapes (square, rectangle, circle, clusters, cloud; inside, on the edge or in a ring; random or even spacing), with optional stacked points.
 
 ## Algorithms
@@ -87,6 +88,8 @@ robots that gather end up very close together, so the page has tools to follow t
 - **Grid** (`G`): labelled lines that keep a sensible spacing (1, 2, 5, 10, …) at any zoom; the panel shows the spacing and how far in the view is.
 - **Overview map** (`O`, on wide screens): the starting area with a rectangle for what the view shows; click it to move there.
 - **Measure** (`M`): click two points or two robots to read the distance (a ruler stuck to robots follows them as they move; `Esc` clears).
+
+**SSYNC rounds** can draw a fair random subset, activate one robot at a time in round-robin order, or defer robots up to a fairness bound. Supply explicit subsets in `rounds` for a scripted run or use the **Adversary** to choose them live. On the canvas, select a robot to inspect its filtered view. Use `V` to cycle visibility overlays and `C` to toggle private axes.
 
 **More models** (details: [`docs/models.md`](docs/models.md)): SSYNC, FSYNC and k-ASYNC schedulers; multiplicity detection none / local / weak / strong; private axes per robot, including unreliable compasses; obstructed visibility; Spreading and TwoTask ported; two-robot gathering with unreliable compasses (Izumi et al.), randomized gathering (Pattanayak et al.), gathering despite crash faults, and mutual visibility. On the page: **Adversary** (`A`) lets you choose who moves next and where it stops, the **scenario editor** (`D`) places, moves, stacks and removes robots by hand, and scenarios can be saved, opened and shared as links.
 

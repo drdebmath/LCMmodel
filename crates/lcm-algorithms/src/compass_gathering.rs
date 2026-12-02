@@ -142,6 +142,7 @@ impl Algorithm for CompassGathering {
                 target: me,
                 terminate: false,
                 overlay: OverlayUpdate::Keep,
+                color: None,
             };
         };
         let p = Point::new(q.x - me.x, q.y - me.y);
@@ -150,6 +151,7 @@ impl Algorithm for CompassGathering {
                 target: me,
                 terminate: self.terminate,
                 overlay: OverlayUpdate::Keep,
+                color: None,
             };
         }
         let d = destination(self.rules, self.phi, p);
@@ -157,6 +159,7 @@ impl Algorithm for CompassGathering {
             target: Point::new(me.x + d.x, me.y + d.y),
             terminate: false,
             overlay: OverlayUpdate::Keep,
+            color: None,
         }
     }
 
