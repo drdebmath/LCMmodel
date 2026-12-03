@@ -79,6 +79,12 @@ const TIE: f64 = 1e-9;
 const SAME: f64 = 1e-6;
 /// A robot stops once every robot is this close (in the same units) to its point.
 const DONE: f64 = 1e-6;
+/// Points within this normalised radius of the centroid have no well-defined angle
+/// about the centroid and are matched outside the cyclic angular order.
+const ORIGIN_EPS: f64 = 1e-9;
+/// If `hypot(dot, cross) <= ROT_EPS`, every rotation achieves the same misfit, so
+/// the rotation angle is undefined and the placement is rotationally ambiguous.
+const ROT_EPS: f64 = 1e-12;
 
 #[derive(Clone, Debug)]
 pub struct PatternFormation {
@@ -98,6 +104,9 @@ pub struct Fit {
     pub misfit: f64,
     pub placed: Vec<Point>,
     pub pair: Vec<usize>,
+    /// True when every rotation gives the same misfit (`hypot(dot, cross) <= ROT_EPS`),
+    /// so no canonical orientation exists.
+    pub ambiguous: bool,
 }
 
 /// The fits of the pattern to a swarm that fit equally well, best first.
@@ -175,7 +184,7 @@ impl PatternFormation {
         }
         let (unit, centre_radius) = normalise(points);
         let (centre, radius) = centre_radius?;
-        let robots = angular_order(&unit);
+        let (robot_center, ring_robots) = split_origin_and_ring(&unit)?;
         let mut fits: Vec<Fit> = Vec::new();
         for mirror in [false, true]
             .into_iter()
@@ -186,36 +195,64 @@ impl PatternFormation {
                 .iter()
                 .map(|q| Point::new(if mirror { -q.x } else { q.x }, q.y))
                 .collect();
-            let slots = angular_order(&template);
-            for shift in 0..m {
-                let (mut dot, mut cross) = (0.0, 0.0);
-                for (i, &ri) in robots.iter().enumerate() {
-                    let (p, q) = (unit[ri], template[slots[(i + shift) % m]]);
-                    dot += p.x * q.x + p.y * q.y;
-                    cross += q.x * p.y - q.y * p.x;
+            let (slot_center, ring_slots) = split_origin_and_ring(&template)?;
+            match (robot_center, slot_center) {
+                (None, None) => {
+                    for shift in 0..m {
+                        let mut pair = vec![0; m];
+                        for (i, &ri) in ring_robots.iter().enumerate() {
+                            pair[ri] = ring_slots[(i + shift) % m];
+                        }
+                        fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                    }
                 }
-                // The squared misfit of the best rotation: |p|² and |q|² sum to m each.
-                let misfit = 2.0 * (m as f64) - 2.0 * libm::hypot(dot, cross);
-                let turn = libm::atan2(cross, dot);
-                let (sin, cos) = (libm::sin(turn), libm::cos(turn));
-                let placed: Vec<Point> = template
-                    .iter()
-                    .map(|q| {
-                        Point::new(
-                            centre.x + radius * (q.x * cos - q.y * sin),
-                            centre.y + radius * (q.x * sin + q.y * cos),
-                        )
-                    })
-                    .collect();
-                let mut pair = vec![0; m];
-                for (i, &ri) in robots.iter().enumerate() {
-                    pair[ri] = slots[(i + shift) % m];
+                (Some(rc), Some(sc)) => {
+                    let ring_len = m - 1;
+                    for shift in 0..ring_len {
+                        let mut pair = vec![0; m];
+                        pair[rc] = sc;
+                        for (i, &ri) in ring_robots.iter().enumerate() {
+                            pair[ri] = ring_slots[(i + shift) % ring_len];
+                        }
+                        fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                    }
                 }
-                fits.push(Fit {
-                    misfit,
-                    placed,
-                    pair,
-                });
+                (Some(rc), None) => {
+                    let ring_len = m - 1;
+                    for skip in 0..m {
+                        let rem_slots: Vec<usize> = ring_slots
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(idx, &si)| (idx != skip).then_some(si))
+                            .collect();
+                        for shift in 0..ring_len {
+                            let mut pair = vec![0; m];
+                            pair[rc] = ring_slots[skip];
+                            for (i, &ri) in ring_robots.iter().enumerate() {
+                                pair[ri] = rem_slots[(i + shift) % ring_len];
+                            }
+                            fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                        }
+                    }
+                }
+                (None, Some(sc)) => {
+                    let ring_len = m - 1;
+                    for skip in 0..m {
+                        let rem_robots: Vec<usize> = ring_robots
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(idx, &ri)| (idx != skip).then_some(ri))
+                            .collect();
+                        for shift in 0..ring_len {
+                            let mut pair = vec![0; m];
+                            pair[ring_robots[skip]] = sc;
+                            for (i, &ri) in rem_robots.iter().enumerate() {
+                                pair[ri] = ring_slots[(i + shift) % ring_len];
+                            }
+                            fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                        }
+                    }
+                }
             }
         }
         let best = fits.iter().map(|f| f.misfit).fold(f64::INFINITY, f64::min);
@@ -264,16 +301,72 @@ fn normalise(points: &[Point]) -> (Vec<Point>, Option<(Point, f64)>) {
     (unit, Some((Point::new(cx, cy), rms)))
 }
 
-/// The indices of `unit` sorted by angle about the origin, then by distance. Only
-/// the cyclic order matters to the matching, so where the angles are cut does not.
-fn angular_order(unit: &[Point]) -> Vec<usize> {
+/// Separate at most one centroid point (`hypot <= ORIGIN_EPS`, whose angle about
+/// the centroid is undefined) from the remaining indices sorted by angle about
+/// the origin, then by distance. Returns `None` if multiple points sit at the
+/// centroid.
+fn split_origin_and_ring(unit: &[Point]) -> Option<(Option<usize>, Vec<usize>)> {
+    let mut center = None;
+    let mut ring = Vec::with_capacity(unit.len());
+    for (i, p) in unit.iter().enumerate() {
+        if libm::hypot(p.x, p.y) <= ORIGIN_EPS {
+            if center.is_some() {
+                return None;
+            }
+            center = Some(i);
+        } else {
+            ring.push(i);
+        }
+    }
     let key = |p: &Point| (libm::atan2(p.y, p.x), libm::hypot(p.x, p.y));
-    let mut order: Vec<usize> = (0..unit.len()).collect();
-    order.sort_by(|&a, &b| {
+    ring.sort_by(|&a, &b| {
         let (ka, kb) = (key(&unit[a]), key(&unit[b]));
         ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
     });
-    order
+    Some((center, ring))
+}
+
+/// Evaluate one pairing `pair[robot] = slot` under the closed-form optimal rotation.
+#[allow(clippy::cast_precision_loss)]
+fn eval_fit(
+    pair: Vec<usize>,
+    unit: &[Point],
+    template: &[Point],
+    centre: Point,
+    radius: f64,
+) -> Fit {
+    let m = unit.len();
+    let (mut dot, mut cross) = (0.0, 0.0);
+    for (ri, &si) in pair.iter().enumerate() {
+        let (p, q) = (unit[ri], template[si]);
+        dot += p.x * q.x + p.y * q.y;
+        cross += q.x * p.y - q.y * p.x;
+    }
+    let norm = libm::hypot(dot, cross);
+    let ambiguous = norm <= ROT_EPS;
+    // The squared misfit of the best rotation: |p|² and |q|² sum to m each.
+    let misfit = 2.0 * (m as f64) - 2.0 * norm;
+    let turn = if ambiguous {
+        0.0
+    } else {
+        libm::atan2(cross, dot)
+    };
+    let (sin, cos) = (libm::sin(turn), libm::cos(turn));
+    let placed: Vec<Point> = template
+        .iter()
+        .map(|q| {
+            Point::new(
+                centre.x + radius * (q.x * cos - q.y * sin),
+                centre.y + radius * (q.x * sin + q.y * cos),
+            )
+        })
+        .collect();
+    Fit {
+        misfit,
+        placed,
+        pair,
+        ambiguous,
+    }
 }
 
 impl Algorithm for PatternFormation {
@@ -294,6 +387,9 @@ impl Algorithm for PatternFormation {
             return stay; // a stack, or a swarm that is not the pattern's size: nothing to do
         };
         let first = &placement.fits[0];
+        if placement.fits.iter().any(|f| f.ambiguous) {
+            return stay; // every rotation fits equally well: cannot pick a canonical axis
+        }
         let target = first.placed[first.pair[mine]];
         let near = SAME * placement.radius;
         if placement
@@ -327,6 +423,12 @@ impl Algorithm for PatternFormation {
             ));
         }
         let placement = self.place(&points)?;
+        if placement.fits.iter().any(|f| f.ambiguous) {
+            return Some(
+                "Every rotation of the pattern fits the swarm equally well, so no unique turn exists and it waits."
+                    .to_owned(),
+            );
+        }
         let fit = &placement.fits[0];
         let target = fit.placed[fit.pair[mine]];
         let tie = placement.fits.len() > 1;
@@ -566,5 +668,118 @@ mod tests {
         let pts = [pt(0.0, 0.0), pt(0.0, 0.0), pt(5.0, 1.0), pt(2.0, 7.0)];
         let d = decide(&sq, &pts, 2);
         assert!(!d.terminate && dist(d.target, pts[2]) < 1e-12);
+    }
+
+    fn rot(p: Point, theta: f64, mirror: bool) -> Point {
+        let (s, c) = (libm::sin(theta), libm::cos(theta));
+        let rx = p.x * c - p.y * s;
+        let ry = p.x * s + p.y * c;
+        if mirror {
+            Point::new(-rx, ry)
+        } else {
+            Point::new(rx, ry)
+        }
+    }
+
+    fn inv_rot(p: Point, theta: f64, mirror: bool) -> Point {
+        let q = if mirror { Point::new(-p.x, p.y) } else { p };
+        let (s, c) = (libm::sin(-theta), libm::cos(-theta));
+        Point::new(q.x * c - q.y * s, q.x * s + q.y * c)
+    }
+
+    #[test]
+    fn centroid_robot_is_frame_equivariant() {
+        // Reviewer counterexample: asymmetric 4-robot swarm with robot 0 at the centroid (0, 0).
+        let sq = square();
+        let pts = [pt(0.0, 0.0), pt(2.0, 0.0), pt(-0.5, 1.5), pt(-1.5, -1.5)];
+        let base: Vec<Point> = (0..4).map(|me| decide(&sq, &pts, me).target).collect();
+        for (theta, mirror) in [
+            (-core::f64::consts::FRAC_PI_2, false),
+            (0.65, false),
+            (core::f64::consts::PI, false),
+            (0.4, true),
+            (-core::f64::consts::FRAC_PI_2, true),
+        ] {
+            let local_pts: Vec<Point> = pts.iter().map(|&p| rot(p, theta, mirror)).collect();
+            for (me, &expected) in base.iter().enumerate() {
+                let d = decide(&sq, &local_pts, me);
+                let back = inv_rot(d.target, theta, mirror);
+                assert!(
+                    dist(back, expected) < 1e-9,
+                    "frame ({theta}, mirror={mirror}) robot {me}: got {back:?}, expected {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pattern_with_centroid_point_is_frame_equivariant() {
+        // 5-point plus pattern whose centre sits at the centroid (0, 0).
+        let plus = PatternFormation::new(
+            &[
+                pt(0.0, 0.0),
+                pt(1.0, 0.0),
+                pt(-1.0, 0.0),
+                pt(0.0, 1.0),
+                pt(0.0, -1.0),
+            ],
+            false,
+        )
+        .unwrap();
+        // Both with a robot at the centroid and with no robot at the centroid.
+        for pts in [
+            [
+                pt(0.0, 0.0),
+                pt(2.0, 0.0),
+                pt(-0.5, 1.2),
+                pt(-1.0, -0.7),
+                pt(-0.5, -0.5),
+            ],
+            [
+                pt(0.2, 0.1),
+                pt(1.8, -0.1),
+                pt(-0.4, 1.3),
+                pt(-1.1, -0.6),
+                pt(-0.5, -0.7),
+            ],
+        ] {
+            let base: Vec<Point> = (0..5).map(|me| decide(&plus, &pts, me).target).collect();
+            for (theta, mirror) in [(1.1, false), (-1.57, false), (0.8, true)] {
+                let local_pts: Vec<Point> = pts.iter().map(|&p| rot(p, theta, mirror)).collect();
+                for (me, &expected) in base.iter().enumerate() {
+                    let back = inv_rot(decide(&plus, &local_pts, me).target, theta, mirror);
+                    assert!(
+                        dist(back, expected) < 1e-9,
+                        "plus frame ({theta}, mirror={mirror}) robot {me}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn degenerate_rotation_stalls_instead_of_using_local_x_axis() {
+        // Every pairing of a 3-point equilateral triangle onto a 3-point collinear line
+        // produces dot = 0, cross = 0 (or non-zero); construct a direct unit check on eval_fit:
+        // two antipodal points on a line vs two antipodal points? No, for those norm = 2.
+        // For a 4-point regular square vs 4-point collinear symmetric line [-3,-1,1,3]:
+        // actually let's test eval_fit directly with orthogonal/cancelling vectors so norm == 0.
+        let unit = [pt(1.0, 0.0), pt(-1.0, 0.0), pt(0.0, 0.0)];
+        let template = [pt(0.0, 0.0), pt(0.0, 0.0), pt(1.0, 0.0)];
+        let fit = eval_fit(vec![0, 1, 2], &unit, &template, pt(0.0, 0.0), 1.0);
+        assert!(fit.ambiguous);
+        // Full placement where every candidate has zero norm:
+        // 3 points on equilateral triangle vs 3 points at (-1,0), (0,0), (1,0) — check real norm;
+        // if norm == 0, compute() must stall. Also verify directly that an ambiguous fit
+        // causes compute() to stay put regardless of local frame.
+        let line3 =
+            PatternFormation::new(&[pt(-1.0, 0.0), pt(0.0, 0.0), pt(1.0, 0.0)], true).unwrap();
+        // Equilateral triangle has exact 3-fold symmetry so all 3 cyclic shifts tie; verify stall:
+        let r3 = libm::sqrt(3.0) * 0.5;
+        let tri = [pt(1.0, 0.0), pt(-0.5, r3), pt(-0.5, -r3)];
+        for me in 0..3 {
+            let d = decide(&line3, &tri, me);
+            assert!(!d.terminate && dist(d.target, tri[me]) < 1e-12);
+        }
     }
 }

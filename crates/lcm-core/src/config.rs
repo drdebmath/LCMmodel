@@ -268,9 +268,9 @@ pub enum ScheduleEnd {
 
 /// Pattern-formation target: which predefined shape the robots form.
 ///
-/// `PatternFormation` (shared axes; not the paper's algorithm) samples
-/// `num_of_robots` points along the shape's outline and forms them in the
-/// world's orientation, up to translation and scale only.
+/// `PatternFormation` places the shape's `num_of_robots` points in each robot's
+/// own local frame (anonymous, no global axes), up to translation, scale,
+/// rotation, and (without common handedness) reflection.
 ///
 /// `SqPatternFormation` is backed by Universal Pattern Formation (Flocchini, Navarra, Pattanayak,
 /// Piselli & Santoro, arXiv:2412.10733): under a sequential scheduler oblivious
@@ -310,12 +310,12 @@ pub struct SimConfig {
     /// The pattern-formation algorithms only: which predefined shape to form.
     /// Ignored by the other algorithms. Defaults to the 5-pointed star.
     pub target_pattern: PatternShape,
-    /// The pattern-formation algorithms only: a user-given pattern as world
-    /// points, used instead of `target_pattern` when set. SqPatternFormation forms
+    /// The pattern-formation algorithms only: a user-given pattern as points,
+    /// used instead of `target_pattern` when set. SqPatternFormation forms
     /// it up to translation, rotation, reflection and scale and needs at least as
-    /// many robots as points. PatternFormation forms it in the world's
-    /// orientation, up to translation and scale only, and needs exactly one point
-    /// per robot.
+    /// many robots as points. PatternFormation forms it anonymously in each
+    /// robot's local frame (up to translation, rotation, scale, and—without
+    /// common handedness—reflection) and needs exactly one point per robot.
     pub target_points: Option<Vec<[f64; 2]>>,
     pub num_of_robots: u32,
     pub initial_positions: Option<Vec<[f64; 2]>>,

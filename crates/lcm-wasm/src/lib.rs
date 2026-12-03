@@ -114,6 +114,9 @@ pub fn pattern_placement(config_json: &str, xy: &[f64]) -> Result<Vec<f64>, JsEr
     let Some(placement) = algorithm.place(&points) else {
         return Ok(Vec::new());
     };
+    if placement.fits.iter().any(|f| f.ambiguous) {
+        return Ok(Vec::new());
+    }
     Ok(placement.fits[0]
         .placed
         .iter()

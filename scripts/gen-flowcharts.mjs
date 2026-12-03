@@ -712,8 +712,9 @@ const CHARTS = [
             node("pf_frame", "Centre and spread", 1, 3, "step", [PATTERN, "normalise"], "centroid · RMS radius",
                  "Both the swarm and the pattern are centred on their centre of gravity and scaled to unit " +
                  "spread. Every robot gets the same numbers from the same points, in any axes."),
-            node("pf_sort", "Sort both by angle", 1, 4, "step", [PATTERN, "angular_order"], "two rings round the centre",
-                 "The swarm's points and the pattern's points (and the flipped pattern, for robots with no " +
+            node("pf_sort", "Sort both by angle", 1, 4, "step", [PATTERN, "split_origin_and_ring"], "centre + rings round it",
+                 "Any point at the centroid is separated from the angular order so no angle depends on a " +
+                 "local axis; the remaining points of the swarm and pattern (and flipped pattern without " +
                  "common handedness) each form a ring in the order a clock hand sweeps past them."),
             node("pf_fit", "Best shift and turn", 1, 5, "step", [PATTERN, "place"], "least squared misfit",
                  "For each cyclic shift pair the rings off and fit the best rotation in closed form; keep the " +

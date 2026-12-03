@@ -806,7 +806,7 @@ function slice(gen) {
 }
 ```
 
-`advance` — [`crates/lcm-wasm/src/lib.rs:197`](../crates/lcm-wasm/src/lib.rs#L197)
+`advance` — [`crates/lcm-wasm/src/lib.rs:200`](../crates/lcm-wasm/src/lib.rs#L200)
 
 ```rust
 /// Handles up to `max_events` events, stopping early before the first
@@ -896,7 +896,7 @@ function postFrame(extra = {}) {
 }
 ```
 
-`fill_frame` — [`crates/lcm-wasm/src/lib.rs:557`](../crates/lcm-wasm/src/lib.rs#L557)
+`fill_frame` — [`crates/lcm-wasm/src/lib.rs:560`](../crates/lcm-wasm/src/lib.rs#L560)
 
 ```rust
 /// Captures the current state straight into caller-owned arrays, so the
@@ -2901,7 +2901,7 @@ flowchart TD
     end
     subgraph lane1["Place the pattern"]
         pf_frame["Centre and spread<br/><small>centroid · RMS radius</small>"]
-        pf_sort["Sort both by angle<br/><small>two rings round the centre</small>"]
+        pf_sort["Sort both by angle<br/><small>centre + rings round it</small>"]
         pf_fit["Best shift and turn<br/><small>least squared misfit</small>"]
         pf_tie{"Several equal fits that send me elsewhere?<br/><small>a symmetric swarm</small>"}
     end
@@ -2948,14 +2948,14 @@ flowchart TD
 | As many points as the pattern? | Fewer points than the pattern means robots share a point; they cannot choose different pattern points, so nobody can fix it. |
 | Stay, keep waiting | The robot stays where it is and does not terminate; the run ends stalled. |
 | Centre and spread | Both the swarm and the pattern are centred on their centre of gravity and scaled to unit spread. Every robot gets the same numbers from the same points, in any axes. |
-| Sort both by angle | The swarm's points and the pattern's points (and the flipped pattern, for robots with no common handedness) each form a ring in the order a clock hand sweeps past them. |
+| Sort both by angle | Any point at the centroid is separated from the angular order so no angle depends on a local axis; the remaining points of the swarm and pattern (and flipped pattern without common handedness) each form a ring in the order a clock hand sweeps past them. |
 | Best shift and turn | For each cyclic shift pair the rings off and fit the best rotation in closed form; keep the shift with the least misfit. This is the placement of the pattern in the robot's own frame. |
 | Several equal fits that send me elsewhere? | If placements tie and this robot's point differs between them, it would have to guess. |
 | Everyone on their point? | The worst-placed robot, in every tied fit, is within a millionth of the swarm's spread of its point. |
 | Terminate | The robot stops for good. |
 | Walk to my point | Chart 2 takes over (freeze check, then the move). Next time it wakes, it does all of this again. |
 
-`compute` — [`crates/lcm-algorithms/src/pattern_formation.rs:284`](../crates/lcm-algorithms/src/pattern_formation.rs#L284)
+`compute` — [`crates/lcm-algorithms/src/pattern_formation.rs:377`](../crates/lcm-algorithms/src/pattern_formation.rs#L377)
 
 ```rust
 fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
@@ -2971,6 +2971,9 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
         return stay; // a stack, or a swarm that is not the pattern's size: nothing to do
     };
     let first = &placement.fits[0];
+    if placement.fits.iter().any(|f| f.ambiguous) {
+        return stay; // every rotation fits equally well: cannot pick a canonical axis
+    }
     let target = first.placed[first.pair[mine]];
     let near = SAME * placement.radius;
     if placement
@@ -2994,7 +2997,7 @@ fn compute(&self, look: &Look<'_>, _: &mut Rng, _: &mut Scratch) -> Decision {
 }
 ```
 
-`normalise` — [`crates/lcm-algorithms/src/pattern_formation.rs:243`](../crates/lcm-algorithms/src/pattern_formation.rs#L243)
+`normalise` — [`crates/lcm-algorithms/src/pattern_formation.rs:280`](../crates/lcm-algorithms/src/pattern_formation.rs#L280)
 
 ```rust
 /// `points` as seen from their centroid in units of their RMS radius, with the
@@ -3022,23 +3025,36 @@ fn normalise(points: &[Point]) -> (Vec<Point>, Option<(Point, f64)>) {
 }
 ```
 
-`angular_order` — [`crates/lcm-algorithms/src/pattern_formation.rs:267`](../crates/lcm-algorithms/src/pattern_formation.rs#L267)
+`split_origin_and_ring` — [`crates/lcm-algorithms/src/pattern_formation.rs:304`](../crates/lcm-algorithms/src/pattern_formation.rs#L304)
 
 ```rust
-/// The indices of `unit` sorted by angle about the origin, then by distance. Only
-/// the cyclic order matters to the matching, so where the angles are cut does not.
-fn angular_order(unit: &[Point]) -> Vec<usize> {
+/// Separate at most one centroid point (`hypot <= ORIGIN_EPS`, whose angle about
+/// the centroid is undefined) from the remaining indices sorted by angle about
+/// the origin, then by distance. Returns `None` if multiple points sit at the
+/// centroid.
+fn split_origin_and_ring(unit: &[Point]) -> Option<(Option<usize>, Vec<usize>)> {
+    let mut center = None;
+    let mut ring = Vec::with_capacity(unit.len());
+    for (i, p) in unit.iter().enumerate() {
+        if libm::hypot(p.x, p.y) <= ORIGIN_EPS {
+            if center.is_some() {
+                return None;
+            }
+            center = Some(i);
+        } else {
+            ring.push(i);
+        }
+    }
     let key = |p: &Point| (libm::atan2(p.y, p.x), libm::hypot(p.x, p.y));
-    let mut order: Vec<usize> = (0..unit.len()).collect();
-    order.sort_by(|&a, &b| {
+    ring.sort_by(|&a, &b| {
         let (ka, kb) = (key(&unit[a]), key(&unit[b]));
         ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
     });
-    order
+    Some((center, ring))
 }
 ```
 
-`place` — [`crates/lcm-algorithms/src/pattern_formation.rs:166`](../crates/lcm-algorithms/src/pattern_formation.rs#L166)
+`place` — [`crates/lcm-algorithms/src/pattern_formation.rs:175`](../crates/lcm-algorithms/src/pattern_formation.rs#L175)
 
 ```rust
 /// The placements of the pattern that fit the occupied points `points` best,
@@ -3053,7 +3069,7 @@ pub fn place(&self, points: &[Point]) -> Option<Placement> {
     }
     let (unit, centre_radius) = normalise(points);
     let (centre, radius) = centre_radius?;
-    let robots = angular_order(&unit);
+    let (robot_center, ring_robots) = split_origin_and_ring(&unit)?;
     let mut fits: Vec<Fit> = Vec::new();
     for mirror in [false, true]
         .into_iter()
@@ -3064,36 +3080,64 @@ pub fn place(&self, points: &[Point]) -> Option<Placement> {
             .iter()
             .map(|q| Point::new(if mirror { -q.x } else { q.x }, q.y))
             .collect();
-        let slots = angular_order(&template);
-        for shift in 0..m {
-            let (mut dot, mut cross) = (0.0, 0.0);
-            for (i, &ri) in robots.iter().enumerate() {
-                let (p, q) = (unit[ri], template[slots[(i + shift) % m]]);
-                dot += p.x * q.x + p.y * q.y;
-                cross += q.x * p.y - q.y * p.x;
+        let (slot_center, ring_slots) = split_origin_and_ring(&template)?;
+        match (robot_center, slot_center) {
+            (None, None) => {
+                for shift in 0..m {
+                    let mut pair = vec![0; m];
+                    for (i, &ri) in ring_robots.iter().enumerate() {
+                        pair[ri] = ring_slots[(i + shift) % m];
+                    }
+                    fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                }
             }
-            // The squared misfit of the best rotation: |p|² and |q|² sum to m each.
-            let misfit = 2.0 * (m as f64) - 2.0 * libm::hypot(dot, cross);
-            let turn = libm::atan2(cross, dot);
-            let (sin, cos) = (libm::sin(turn), libm::cos(turn));
-            let placed: Vec<Point> = template
-                .iter()
-                .map(|q| {
-                    Point::new(
-                        centre.x + radius * (q.x * cos - q.y * sin),
-                        centre.y + radius * (q.x * sin + q.y * cos),
-                    )
-                })
-                .collect();
-            let mut pair = vec![0; m];
-            for (i, &ri) in robots.iter().enumerate() {
-                pair[ri] = slots[(i + shift) % m];
+            (Some(rc), Some(sc)) => {
+                let ring_len = m - 1;
+                for shift in 0..ring_len {
+                    let mut pair = vec![0; m];
+                    pair[rc] = sc;
+                    for (i, &ri) in ring_robots.iter().enumerate() {
+                        pair[ri] = ring_slots[(i + shift) % ring_len];
+                    }
+                    fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                }
             }
-            fits.push(Fit {
-                misfit,
-                placed,
-                pair,
-            });
+            (Some(rc), None) => {
+                let ring_len = m - 1;
+                for skip in 0..m {
+                    let rem_slots: Vec<usize> = ring_slots
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, &si)| (idx != skip).then_some(si))
+                        .collect();
+                    for shift in 0..ring_len {
+                        let mut pair = vec![0; m];
+                        pair[rc] = ring_slots[skip];
+                        for (i, &ri) in ring_robots.iter().enumerate() {
+                            pair[ri] = rem_slots[(i + shift) % ring_len];
+                        }
+                        fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                    }
+                }
+            }
+            (None, Some(sc)) => {
+                let ring_len = m - 1;
+                for skip in 0..m {
+                    let rem_robots: Vec<usize> = ring_robots
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, &ri)| (idx != skip).then_some(ri))
+                        .collect();
+                    for shift in 0..ring_len {
+                        let mut pair = vec![0; m];
+                        pair[ring_robots[skip]] = sc;
+                        for (i, &ri) in rem_robots.iter().enumerate() {
+                            pair[ri] = ring_slots[(i + shift) % ring_len];
+                        }
+                        fits.push(eval_fit(pair, &unit, &template, centre, radius));
+                    }
+                }
+            }
         }
     }
     let best = fits.iter().map(|f| f.misfit).fold(f64::INFINITY, f64::min);
