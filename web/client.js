@@ -19,12 +19,14 @@ export class SimClient {
     this.run = 0;        // id of the current run; frames from earlier runs are dropped
     this.version = null;
     // Load the worker and, through it, the core with the build id: a browser cannot mix builds.
-    // index.html carries the id (scripts/preload.mjs); without the tag, fetch it fresh (never from cache).
-    const tagged = globalThis.document?.querySelector('meta[name="wasm-build"]')?.content;
-    (tagged ? Promise.resolve({ id: tagged })
-      : fetch(new URL("./pkg/build.json", url), { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : {}))
-        .catch(() => ({})))
+    // index.html (scripts/preload.mjs) asked for the current id at once (fresh, never from cache);
+    // without that block, fetch it here.
+    Promise.resolve(globalThis.wasmBuild)
+      .then((early) => early ?? globalThis.document?.querySelector('meta[name="wasm-build"]')?.content)
+      .then((tagged) => tagged ? { id: tagged }
+        : fetch(new URL("./pkg/build.json", url), { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : {}))
+          .catch(() => ({})))
       .then(({ id }) => {
         const workerUrl = new URL(url);
         if (id) workerUrl.searchParams.set("v", id);

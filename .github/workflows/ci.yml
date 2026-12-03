@@ -67,6 +67,9 @@ jobs:
           bash scripts/ci-check.sh "Wasm parity (committed web/pkg)" node scripts/check-wasm-parity.mjs
           bash scripts/ci-check.sh "SqGathering trace parity (committed web/pkg)" node scripts/check-seq-parity.mjs
           bash scripts/ci-check.sh "Ring parity (committed web/ring-pkg)" node scripts/check-ring-parity.mjs
+      # Before the rebuild below, which rewrites the block: this checks the committed index.html.
+      - name: Preload block matches the committed build
+        run: bash scripts/ci-check.sh "Preload block (index.html)" node scripts/preload.mjs --check
       - name: Rebuild web/pkg and web/ring-pkg from source and compare again
         run: |
           ./scripts/build-wasm.sh
@@ -82,9 +85,6 @@ jobs:
       - name: Visual kit matches its manifest
         if: ${{ !cancelled() }}
         run: bash scripts/ci-check.sh "Visual kit (web/kit/kit.json)" node scripts/kit-check.mjs
-      - name: Preload block matches the build
-        if: ${{ !cancelled() }}
-        run: bash scripts/ci-check.sh "Preload block (index.html)" node scripts/preload.mjs --check
 
       # Each browser check runs even if an earlier one failed, so one run
       # reports every problem at once.
