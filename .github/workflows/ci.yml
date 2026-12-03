@@ -82,6 +82,9 @@ jobs:
       - name: Visual kit matches its manifest
         if: ${{ !cancelled() }}
         run: bash scripts/ci-check.sh "Visual kit (web/kit/kit.json)" node scripts/kit-check.mjs
+      - name: Preload block matches the build
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci-check.sh "Preload block (index.html)" node scripts/preload.mjs --check
 
       # Each browser check runs even if an earlier one failed, so one run
       # reports every problem at once.

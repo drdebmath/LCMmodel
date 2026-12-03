@@ -25,3 +25,5 @@ build() {
 }
 build lcm-wasm web/pkg
 build lcm-ring-wasm web/ring-pkg
+# index.html carries the simulator's build id.
+node scripts/preload.mjs
