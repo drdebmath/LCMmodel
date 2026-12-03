@@ -20,9 +20,8 @@ export class SimClient {
     this.version = null;
     // Load the worker and, through it, the core with the build id: a browser cannot mix builds.
     // index.html (scripts/preload.mjs) asked for the current id at once (fresh, never from cache);
-    // without that block, fetch it here.
+    // without that block, or if it failed, fetch it here.
     Promise.resolve(globalThis.wasmBuild)
-      .then((early) => early ?? globalThis.document?.querySelector('meta[name="wasm-build"]')?.content)
       .then((tagged) => tagged ? { id: tagged }
         : fetch(new URL("./pkg/build.json", url), { cache: "no-store" })
           .then((r) => (r.ok ? r.json() : {}))
