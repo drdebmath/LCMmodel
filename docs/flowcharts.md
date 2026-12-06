@@ -747,7 +747,7 @@ flowchart TD
 | Draw the swarm | Tiny robots are drawn as rectangles, larger ones as pre-drawn sprites per colour; at most one draw per screen frame. 10,000 robots take about 4–6 ms without a GPU. |
 | Update stats and legend | Time, events per second, terminated count and the legend counts, refreshed at most every 200 ms so the page stays light. |
 
-`startPulling` — [`web/client.js:103`](../web/client.js#L103)
+`startPulling` — [`web/client.js:106`](../web/client.js#L106)
 
 ```js
 startPulling() {
@@ -762,7 +762,7 @@ startPulling() {
 }
 ```
 
-`requestFrame` — [`web/client.js:94`](../web/client.js#L94)
+`requestFrame` — [`web/client.js:97`](../web/client.js#L97)
 
 ```js
 requestFrame() {
